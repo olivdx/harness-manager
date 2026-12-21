@@ -76,7 +76,7 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@modelcontextprotocol/sdk':
-        specifier: ^1.32.3
+        specifier: 1.32.3
         version: 1.32.3(zod@3.25.76)
       '@prisma/adapter-pg':
         specifier: 7.8.0
