@@ -8,14 +8,17 @@ import { HARNESS_TOOL_NAMES, normalizePath } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BUNDLE = path.join(PKG_DIR, "dist", "harness-mcp.mjs");
+// The smoke test builds its own copy next to dist (same depth, so installDir and node_modules resolve the
+// same way) and never touches dist, the bundle the user's clients run.
+const SMOKE_DIR = ".smoke-dist";
+const BUNDLE = path.join(PKG_DIR, SMOKE_DIR, "harness-mcp.mjs");
 
 let db: TestDb;
 let fixture: GitFixture;
 const clients: Client[] = [];
 
 beforeAll(async () => {
-  execSync("pnpm --filter @harness/mcp build", { cwd: path.resolve(PKG_DIR, "..", ".."), stdio: "pipe" });
+  execSync(`pnpm --filter @harness/mcp exec tsup --out-dir ${SMOKE_DIR}`, { cwd: path.resolve(PKG_DIR, "..", ".."), stdio: "pipe" });
   db = await createTestDb();
   fixture = await createGitRepo();
 }, 180_000);
@@ -95,6 +98,10 @@ describe("built stdio bundle", () => {
     const r = await client.callTool({ name: "harness_get_context", arguments: { repoRoot: fixture.dir } });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain("docker compose up -d harness-postgres");
+    // the generic invokeTool wrapper protects every other tool too
+    const list = await client.callTool({ name: "harness_list_features", arguments: { repoRoot: fixture.dir } });
+    expect(list.isError).toBe(true);
+    expect(textOf(list)).toContain("docker compose up -d harness-postgres");
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(22);
   }, 60_000);

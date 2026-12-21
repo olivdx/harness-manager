@@ -77,8 +77,12 @@ describe("end-to-end flow (spec §18)", () => {
     const claimB = ok(await call("harness_claim_task", { repoRoot: wtB }));
     expect([claimA.key, claimB.key]).toEqual(["F01", "F02"]);
     expect(keysOf(ok(await call("harness_list_features", { repoRoot: wtA, ready: true })))).not.toContain("F03");
-    const blocked = await call("harness_claim_task", { repoRoot: wtB, key: "F03" });
+    // a fresh worktree that holds nothing: F03 is refused because of its dependency, not because of WIP
+    const wtD = await f.worktree("feat/d");
+    ok(await call("harness_get_context", { repoRoot: wtD }));
+    const blocked = await call("harness_claim_task", { repoRoot: wtD, key: "F03" });
     expect(blocked.isError).toBe(true);
+    expect(blocked.content[0]!.text).toContain("F03 depends on F01, which is not merged yet.");
 
     // worktree A: verify fails, commit, verify passes with a diffStat
     const failed = ok(await call("harness_verify_feature", { repoRoot: wtA, key: "F01", waitSec: 60 }));
