@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { isAllowedHost, isAllowedOrigin, type Harness } from "@harness/core";
+import { createOwnership } from "./ownership.js";
 import { createMcpServer } from "./server.js";
 
 const DEFAULT_IDLE_MINUTES = 120;
@@ -32,8 +33,6 @@ interface McpSession {
   transport: StreamableHTTPServerTransport;
   server: McpServer;
   lastSeen: number;
-  /** Harness sessions a tool call of this MCP session touched. */
-  touched: Set<string>;
 }
 
 function idleMsFromEnv(): number {
@@ -60,17 +59,17 @@ export function createMcpHttpHandler(harness: Harness, opts: McpHttpOptions = {}
   const idleMs = opts.idleMs ?? idleMsFromEnv();
   const now = opts.now ?? Date.now;
   const sessions = new Map<string, McpSession>();
-  /** Harness session id → the MCP session that touched it last. */
-  const lastOwner = new Map<string, string>();
+  const ownership = createOwnership();
+
+  const abandon = (id: string): Promise<unknown> =>
+    harness.sessions.abandonIfOpen(id).catch(report(`abandoning session ${id}`));
 
   /** Forgets the MCP session and abandons the open harness sessions it still owns. Idempotent. */
   async function release(mcpId: string): Promise<McpSession | undefined> {
     const s = sessions.get(mcpId);
     if (!s) return undefined;
     sessions.delete(mcpId);
-    const owned = [...s.touched].filter((id) => lastOwner.get(id) === mcpId);
-    for (const id of owned) lastOwner.delete(id);
-    await Promise.all(owned.map((id) => harness.sessions.abandonIfOpen(id).catch(report(`abandoning session ${id}`))));
+    await Promise.all(ownership.end(mcpId).map(abandon));
     return s;
   }
 
@@ -82,18 +81,17 @@ export function createMcpHttpHandler(harness: Harness, opts: McpHttpOptions = {}
   async function open(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void> {
     let mcpId: string | undefined;
     const server = createMcpServer(harness, {
+      // A call still running when its MCP session ended touches late: abandon unless a live session owns it.
       onHarnessSession: (id) => {
-        const s = mcpId === undefined ? undefined : sessions.get(mcpId);
-        if (!s) return; // the MCP session already ended
-        s.touched.add(id);
-        lastOwner.set(id, mcpId!);
+        if (mcpId !== undefined && ownership.touch(mcpId, id)) void abandon(id);
       },
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       onsessioninitialized: (id) => {
         mcpId = id;
-        sessions.set(id, { transport, server, lastSeen: now(), touched: new Set() });
+        sessions.set(id, { transport, server, lastSeen: now() });
+        ownership.open(id);
       },
       // DELETE: awaited before the 200 goes out, so the client sees its harness sessions already abandoned.
       onsessionclosed: async (id) => {

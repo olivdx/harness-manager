@@ -46,8 +46,8 @@ afterAll(async () => {
 });
 
 /** The handler behind node:http on a random loopback port, with the JSON body parsed as the host server will. */
-async function start(opts: McpHttpOptions = {}): Promise<McpHttpHandler> {
-  const h = createMcpHttpHandler(harness, { sweepIntervalMs: 0, ...opts });
+async function start(opts: McpHttpOptions = {}, h0: Harness = harness): Promise<McpHttpHandler> {
+  const h = createMcpHttpHandler(h0, { sweepIntervalMs: 0, ...opts });
   handler = h;
   server = http.createServer((req, res) => {
     void (async () => {
@@ -88,6 +88,15 @@ async function openSession(client: Client, repoRoot: string): Promise<string> {
 }
 
 const statusOf = async (id: string) => (await db.prisma.session.findUniqueOrThrow({ where: { id } })).status;
+
+/** Polls until `cond` holds (up to 5 s), for effects the handler starts without awaiting. */
+async function waitFor(what: string, cond: () => Promise<boolean>): Promise<void> {
+  const stop = Date.now() + 5000;
+  while (!(await cond())) {
+    if (Date.now() > stop) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
 const INIT_BODY = {
   jsonrpc: "2.0",
@@ -203,6 +212,40 @@ describe("MCP over Streamable HTTP", () => {
 
     const res = await rawPost({ "mcp-session-id": oldId }, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     expect(res.status).toBe(404);
+  });
+
+  it("a harness session a tool call touches after its MCP session ended is abandoned", async () => {
+    // getContext opens the session, then waits at a gate: the MCP session ends while the call is still running.
+    let inside!: () => void;
+    const entered = new Promise<void>((r) => (inside = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let opened: string | undefined;
+    const gated: Harness = {
+      ...harness,
+      context: {
+        getContext: async (root: string) => {
+          const r = await harness.context.getContext(root);
+          if (r.managed) opened = r.session.id;
+          inside();
+          await gate;
+          return r;
+        },
+      } as unknown as Harness["context"],
+    };
+    let clock = 1_000_000;
+    const h = await start({ idleMs: 1000, now: () => clock }, gated);
+    const w = await f.worktree("http/late-touch");
+    const { client } = await connect();
+    void client.callTool({ name: "harness_get_context", arguments: { repoRoot: w } }).catch(() => {});
+    await entered;
+
+    clock += 1001;
+    expect(await h.sweepIdle()).toBe(1); // nothing touched yet, so nothing to abandon
+    expect(await statusOf(opened!)).toBe("open");
+
+    release(); // the late touch now arrives from an ended MCP session
+    await waitFor("the late-touched session to be abandoned", async () => (await statusOf(opened!)) === "abandoned");
   });
 
   it("unknown session id → 404", async () => {
