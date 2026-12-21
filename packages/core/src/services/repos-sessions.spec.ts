@@ -144,18 +144,23 @@ describe("SessionService", () => {
     expect(c.previous?.endedAt).not.toBeNull();
   });
 
-  it("path variants map to the same session", async () => {
-    if (process.platform !== "win32") return;
+  it.skipIf(process.platform !== "win32")("path variants map to the same session", async () => {
     const { g, repos, sessions, repo, info } = await setup("s2");
     const a = await sessions.openOrReuse(repo, info);
     const win = g.dir.replace(/\//g, "\\");
-    const upper = win[0]!.toUpperCase() + win.slice(1) + "\\";
-    const lower = win[0]!.toLowerCase() + win.slice(1).replace(/\\/g, "/");
-    for (const v of [upper, lower]) {
+    const variants = [
+      win[0]!.toUpperCase() + win.slice(1) + "\\",
+      win[0]!.toLowerCase() + win.slice(1).replace(/\\/g, "/"),
+      g.dir.toLowerCase().replace(/\\/g, "/"),
+      g.dir.toLowerCase().replace(/\\/g, "/") + "/",
+      g.dir.replace(/\\/g, "/") + "/",
+    ];
+    for (const v of variants) {
       const r = await repos.require(v);
+      expect(r.info.worktreePath, v).toBe(info.worktreePath);
       const s = await sessions.openOrReuse(r.repo, r.info);
-      expect(s.reused).toBe(true);
-      expect(s.session.id).toBe(a.session.id);
+      expect(s.reused, v).toBe(true);
+      expect(s.session.id, v).toBe(a.session.id);
     }
   });
 
