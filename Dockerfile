@@ -1,26 +1,30 @@
-# Single image used by all three harness services (api / web / mcp); each picks
-# a different command in docker-compose. Node 20 so the better-sqlite3 native
-# addon is built for the runtime that actually runs it (no host ABI concerns).
-FROM node:20-bookworm-slim
+# One image for harness-migrate / harness-api / harness-web; each compose service picks its command.
+# The MCP server is a stdio bundle that runs on the host and is not part of this image.
+ARG NODE_VERSION=22
 
-# Build toolchain for better-sqlite3's native compile fallback + ca-certs.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
+# --- deps: workspace install from manifests only (cache-friendly, no lifecycle scripts) ---
+FROM node:${NODE_VERSION}-bookworm-slim AS deps
 RUN corepack enable
-
 WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/api/package.json packages/api/
+COPY packages/core/package.json packages/core/
+COPY packages/mcp/package.json packages/mcp/
+COPY packages/web/package.json packages/web/
+RUN pnpm install --frozen-lockfile --ignore-scripts
 
-# Baked into the Next build; server-side fetches hit the api service by name.
-ENV HARNESS_API_BASE=http://harness-api:4000
-
+# --- build: generate the Prisma client, then build the dashboard ---
+FROM deps AS build
 COPY . .
-
-# Installs deps + runs postinstall (prisma generate + builds the MCP bundles).
-RUN pnpm install
-
-# Pre-build the read-only dashboard so `next start` boots fast.
+RUN pnpm exec prisma generate
 RUN pnpm --filter @harness/web build
 
-EXPOSE 3000 4000 8765
+# --- runtime ---
+FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+RUN corepack enable
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=node:node /app /app
+USER node
+EXPOSE 3000 4000
+CMD ["node", "--import", "tsx", "packages/api/src/index.ts"]

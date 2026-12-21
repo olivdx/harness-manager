@@ -1,6 +1,9 @@
-# Central harness database. Later plans re-add migrate/api/web services.
+# Central harness stack: postgres + one-shot migrate + read-only api + dashboard.
+# The MCP server runs on the host (stdio) and connects to postgres on 127.0.0.1:5434.
 #
-#   docker compose up -d harness-postgres
+#   docker compose up -d --build
+x-harness-db-url: &db-url postgresql://harness:harness@harness-postgres:5432/harness
+
 services:
   harness-postgres:
     image: postgres:17
@@ -18,6 +21,44 @@ services:
       - "127.0.0.1:5434:5432"
     volumes:
       - harness_pg_data:/var/lib/postgresql/data
+
+  harness-migrate:
+    image: harness-manager:local
+    build: .
+    command: ["pnpm", "exec", "prisma", "migrate", "deploy"]
+    environment:
+      HARNESS_DATABASE_URL: *db-url
+    depends_on:
+      harness-postgres:
+        condition: service_healthy
+    restart: "no"
+
+  harness-api:
+    image: harness-manager:local
+    build: .
+    command: ["node", "--import", "tsx", "packages/api/src/index.ts"]
+    restart: unless-stopped
+    environment:
+      HARNESS_DATABASE_URL: *db-url
+      HOST: 0.0.0.0
+      PORT: "4000"
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      harness-migrate:
+        condition: service_completed_successfully
+
+  harness-web:
+    image: harness-manager:local
+    build: .
+    command: ["pnpm", "--filter", "@harness/web", "exec", "next", "start", "-p", "3000", "-H", "0.0.0.0"]
+    restart: unless-stopped
+    environment:
+      HARNESS_API_BASE: http://harness-api:4000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - harness-api
 
 volumes:
   harness_pg_data:
