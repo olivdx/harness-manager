@@ -298,3 +298,49 @@ describe("FeatureService release / reopen / merged", () => {
     expect(await eventNames(session.id)).toEqual(["F01: ∅→not_started", "F01: passing→merged", "F01: merged→not_started"]);
   });
 });
+
+describe("FeatureService guarded edits and index-level WIP", () => {
+  it("does not let an edit with a stale snapshot override the lock of a freshly claimed task (R3)", async () => {
+    const env = await setup();
+    const { session } = await env.main();
+    const w = await env.wt("feat/a", "wa");
+    const stale = await feat(env, session, "F01");
+    await env.features.claim(env.repo, w.info, w.session, "F01");
+    const input = { key: "F01", behavior: "b", verification: `${V} && node -e "9"`, state: "not_started" };
+    const applyEdit = (env.features as unknown as {
+      applyEdit(f: typeof stale, i: unknown, s: Session, attempt: number): Promise<unknown>;
+    }).applyEdit.bind(env.features);
+    expect(await code(applyEdit(stale, input, session, 1))).toBe("VERIFICATION_LOCKED");
+    const row = await db.prisma.feature.findFirstOrThrow({ where: { repoId: env.repo.id, key: "F01" } });
+    expect(row.verification).toBe(V);
+  });
+
+  it("maps a Feature_claim_wip_key violation from the conditional claim to WIP_LIMIT", async () => {
+    const env = await setup();
+    const { session } = await env.main();
+    const w = await env.wt("feat/a", "wa");
+    await feat(env, session, "F01");
+    const second = await feat(env, session, "F02");
+    await env.features.claim(env.repo, w.info, w.session, "F01");
+    // Bypass claim()'s pre-check so the partial unique index itself rejects the write.
+    const tryClaim = (env.features as unknown as {
+      tryClaim(f: typeof second, i: WorktreeInfo, b: string, at: Date): Promise<unknown>;
+    }).tryClaim.bind(env.features);
+    expect(await code(tryClaim(second, w.info, "feat/a", new Date()))).toBe("WIP_LIMIT");
+    const row = await db.prisma.feature.findFirstOrThrow({ where: { repoId: env.repo.id, key: "F02" } });
+    expect(row.state).toBe("not_started");
+  });
+
+  it("releases a feature created as blocked (no claim) from any worktree", async () => {
+    const env = await setup();
+    const { session } = await env.main();
+    const w = await env.wt("feat/a", "wa");
+    await feat(env, session, "F01", { state: "blocked", blockedReason: "waiting for API key" });
+    const upd = await env.features.release(env.repo, w.info, w.session, "F01", "blocked", "still waiting");
+    expect(upd.blockedReason).toBe("still waiting");
+    const freed = await env.features.release(env.repo, w.info, w.session, "F01", "not_started", "key arrived");
+    expect(freed.state).toBe("not_started");
+    expect(freed.blockedReason).toBeNull();
+    expect(await eventNames(w.session.id)).toContain("F01: blocked→not_started");
+  });
+});

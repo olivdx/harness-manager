@@ -106,10 +106,17 @@ export class FeatureService {
       return created;
     }
 
+    return this.applyEdit(existing, input, session, 1);
+  }
+
+  /** Guarded edit: the write only lands while the row is still in the state the edit was validated against. */
+  private async applyEdit(existing: Feature, input: FeatureInput, session: Session, attempt: number): Promise<Feature> {
+    const { prisma, now } = this.deps;
     assertEditable(existing, input.verification);
+    const dependsOn = input.dependsOn ?? deps_(existing);
     const verificationChanged = existing.verification !== input.verification;
-    const updated = await prisma.feature.update({
-      where: { id: existing.id },
+    const { count } = await prisma.feature.updateMany({
+      where: { id: existing.id, state: existing.state },
       data: {
         behavior: input.behavior,
         verification: input.verification,
@@ -120,10 +127,22 @@ export class FeatureService {
         ...(verificationChanged ? { verificationEditedAt: now() } : {}),
       },
     });
+    if (count === 0) {
+      if (attempt >= 3) {
+        throw new HarnessError({
+          code: "INVALID_STATE",
+          error: `${existing.key} keeps changing state while it is being edited.`,
+          why: "Concurrent claims or transitions prevented the edit from landing.",
+          fix: "Retry the edit in a moment.",
+        });
+      }
+      const fresh = await prisma.feature.findUniqueOrThrow({ where: { id: existing.id } });
+      return this.applyEdit(fresh, input, session, attempt + 1);
+    }
     if (verificationChanged) {
       await this.transition(session, input.key, existing.state, existing.state, { verificationEdited: true });
     }
-    return updated;
+    return prisma.feature.findUniqueOrThrow({ where: { id: existing.id } });
   }
 
   async list(repoId: string, filter?: { state?: FeatureState; ready?: boolean }): Promise<FeatureView[]> {
@@ -305,17 +324,24 @@ export class FeatureService {
         fix: "Use harness_reopen_task for passing/merged tasks, or claim it if it is not_started.",
       });
     }
-    if (f.claimWorktree !== info.worktreePath) {
+    const unclaimedBlocked = f.state === "blocked" && f.claimWorktree === null;
+    if (!unclaimedBlocked && f.claimWorktree !== info.worktreePath) {
+      const holder = f.claimWorktree;
       throw new HarnessError({
         code: "INVALID_STATE",
-        error: `${key} is held by ${f.claimWorktree ?? "another worktree"}, not by this worktree.`,
-        why: "Only the worktree that holds a claim may release it.",
-        fix: `Run the release from ${f.claimWorktree ?? "the holding worktree"}.`,
+        error: holder
+          ? `${key} is held by ${holder}, not by this worktree.`
+          : `${key} is ${f.state} but not claimed by any worktree.`,
+        why: holder ? "Only the worktree that holds a claim may release it." : "There is no claim to release.",
+        fix: holder ? `Run the release from ${holder}.` : "Ask the user to reset the feature, or claim it first.",
       });
     }
     const data: Prisma.FeatureUpdateManyMutationInput =
       to === "blocked" ? { state: "blocked", blockedReason: reason } : { state: "not_started", ...CLEAR_CLAIM };
-    const { count } = await prisma.feature.updateMany({ where: { id: f.id, state: f.state }, data });
+    const { count } = await prisma.feature.updateMany({
+      where: { id: f.id, state: f.state, claimWorktree: f.claimWorktree },
+      data,
+    });
     if (count === 0) return this.release(repo, info, session, key, to, reason);
     await this.transition(session, key, f.state, to, { reason, worktree: info.worktreePath });
     return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
