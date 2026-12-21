@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -14,6 +14,18 @@ function script(name: string, js: string): string {
 }
 const run = (command: string, timeoutSec = 30, cwd = base) =>
   execCommand({ command, cwd, shell: null, timeoutSec });
+
+async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 20; i++) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((res) => setTimeout(res, 100));
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  }
+  return false;
+}
 
 describe("lastLines", () => {
   it("returns the last n lines", () => {
@@ -68,6 +80,42 @@ describe("execCommand", () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdoutTail.trim()).toBe(dir);
   });
+  it("aborts on signal and kills the whole process tree", async () => {
+    const cmd = script(
+      "abort-tree.js",
+      `const {spawn}=require('child_process');
+const g=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});
+process.stdout.write('GRANDCHILD='+g.pid+'\\n',()=>{setTimeout(()=>{},60000)});`,
+    );
+    const ac = new AbortController();
+    const t0 = Date.now();
+    const p = execCommand({ command: cmd, cwd: base, shell: null, timeoutSec: 60, signal: ac.signal });
+    setTimeout(() => ac.abort(), 1000);
+    const r = await p;
+    expect(r.aborted).toBe(true);
+    expect(r.timedOut).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const pid = Number(/GRANDCHILD=(\d+)/.exec(r.stdoutTail)?.[1]);
+    expect(pid).toBeGreaterThan(0);
+    expect(await gone(pid)).toBe(true);
+  });
+
+  it("does not start a command when the signal is already aborted", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const marker = join(base, "never.txt");
+    const r = await execCommand({
+      command: `node -e "require('fs').writeFileSync('never.txt','x')"`,
+      cwd: base,
+      shell: null,
+      timeoutSec: 30,
+      signal: ac.signal,
+    });
+    expect(r.aborted).toBe(true);
+    expect(r.exitCode).toBeNull();
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("times out and kills the whole process tree", async () => {
     const cmd = script(
       "tree.js",

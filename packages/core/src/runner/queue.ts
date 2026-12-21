@@ -8,6 +8,14 @@ export interface SlotRequest {
   maxParallel: number;
   /** Delay between acquisition attempts. Default 500. */
   pollMs?: number;
+  /** Aborting stops waiting: the promise rejects with an AbortError and the connection is closed. */
+  signal?: AbortSignal;
+}
+
+function abortError(): Error {
+  const e = new Error("slot request aborted");
+  e.name = "AbortError";
+  return e;
 }
 
 export interface Slot {
@@ -25,6 +33,7 @@ export async function acquireSlot(connectionString: string, req: SlotRequest): P
   const ns = schema ?? "public";
   const pollMs = req.pollMs ?? 500;
   const maxParallel = Math.max(1, Math.floor(req.maxParallel) || 1);
+  if (req.signal?.aborted) throw abortError();
 
   const client = new pg.Client({ connectionString: cs });
   let clientError: Error | undefined;
@@ -61,6 +70,7 @@ export async function acquireSlot(connectionString: string, req: SlotRequest): P
   try {
     for (;;) {
       if (clientError) throw clientError;
+      if (req.signal?.aborted) throw abortError();
       const taken: Array<{ sql: string; params: unknown[] }> = [];
       attempt: {
         if (req.exclusive) {
@@ -100,17 +110,27 @@ export async function acquireSlot(connectionString: string, req: SlotRequest): P
       for (const t of taken.reverse()) {
         await client.query(t.sql, t.params);
       }
-      // Sleep, but wake early (and reject) if the connection dies meanwhile.
+      // Sleep, but wake early (and reject) if the connection dies or the request is aborted meanwhile.
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
+        const done = () => {
+          clearTimeout(timer);
           onFatal = undefined;
+          req.signal?.removeEventListener("abort", onAbort);
+        };
+        const onAbort = () => {
+          done();
+          reject(abortError());
+        };
+        const timer = setTimeout(() => {
+          done();
           resolve();
         }, pollMs);
         onFatal = (e) => {
-          clearTimeout(timer);
-          onFatal = undefined;
+          done();
           reject(e);
         };
+        req.signal?.addEventListener("abort", onAbort, { once: true });
+        if (req.signal?.aborted) onAbort();
       });
     }
   } catch (e) {

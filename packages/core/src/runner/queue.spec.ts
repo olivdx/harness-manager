@@ -45,6 +45,24 @@ async function releaseAll(): Promise<void> {
 }
 
 describe("acquireSlot", () => {
+  it("a waiting request rejects promptly when its signal aborts", async () => {
+    try {
+      await take({ worktreePath: "/wt/abort" });
+      const ac = new AbortController();
+      const waiting = take({ worktreePath: "/wt/abort", signal: ac.signal });
+      expect(await settlesSoon(waiting)).toBe(false);
+      ac.abort();
+      const err = await waiting.catch((e: unknown) => e);
+      expect((err as Error).name).toBe("AbortError");
+      const already = new AbortController();
+      already.abort();
+      const e2 = await take({ worktreePath: "/wt/other", signal: already.signal }).catch((e: unknown) => e);
+      expect((e2 as Error).name).toBe("AbortError");
+    } finally {
+      await releaseAll();
+    }
+  });
+
   it("maxParallel 1: second acquire resolves only after the first release", async () => {
     try {
       const a = await take({ worktreePath: "/wt/a" });

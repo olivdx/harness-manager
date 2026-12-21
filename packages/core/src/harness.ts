@@ -25,6 +25,12 @@ export interface Harness {
   features: FeatureService;
   checks: ChecksService;
   context: ContextService;
+  /**
+   * Stops the verification runs this process is executing (kills their commands, marks them error,
+   * releases their slots), waiting at most ~5 s. Call it on exit, before abandoning sessions and
+   * disconnecting Prisma. A hard crash cannot run it: the commands' processes are then orphaned.
+   */
+  shutdown(): Promise<void>;
 }
 
 /** Default half the CPUs, minimum 1. */
@@ -53,5 +59,15 @@ export function createHarness(opts: {
   const features = new FeatureService(deps, runs, repos);
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks);
-  return { prisma: opts.prisma, repos, sessions, knowledge, runs, features, checks, context };
+  return {
+    prisma: opts.prisma,
+    repos,
+    sessions,
+    knowledge,
+    runs,
+    features,
+    checks,
+    context,
+    shutdown: () => runs.shutdown(),
+  };
 }

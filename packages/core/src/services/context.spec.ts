@@ -174,6 +174,16 @@ describe("ContextService.getContext", () => {
     expect(ctx.warnings.some((w) => w.includes("unclean") && w.includes("clean_tree"))).toBe(true);
   }, 120_000);
 
+  it("harness.shutdown stops the runs this process is executing", async () => {
+    const { git, h, repo } = await setup();
+    const id = await h.runs.start({
+      repo, sessionId: null, worktreePath: git.dir, kind: "check",
+      command: `node -e "setTimeout(()=>{},60000)"`, timeoutSec: 120, exclusive: false,
+    });
+    await h.shutdown();
+    expect((await h.runs.get(id)).status).toBe("error");
+  }, 60_000);
+
   it("rejects with DB_UNAVAILABLE when the database is unreachable", async () => {
     const git = await createGitRepo();
     fixtures.push(git);

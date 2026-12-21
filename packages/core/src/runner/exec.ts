@@ -32,11 +32,15 @@ export interface ExecOptions {
   cwd: string;
   shell: string | null;
   timeoutSec: number;
+  /** Aborting tree-kills the command; the result then has `aborted: true` (and `timedOut: false`). */
+  signal?: AbortSignal;
 }
 
 export interface ExecResult {
   exitCode: number | null;
   timedOut: boolean;
+  /** Stopped through `signal` (e.g. the harness process is exiting). */
+  aborted: boolean;
   durationMs: number;
   stdoutTail: string;
   stderrTail: string;
@@ -44,14 +48,20 @@ export interface ExecResult {
 
 /**
  * Runs a shell command. Never inherits stdin/stdout (the harness's own stdio is the MCP
- * stream). Spawn failures reject; non-zero exit resolves normally.
+ * stream). Spawn failures reject; non-zero exit, timeout and abort resolve normally.
  */
 export function execCommand(opts: ExecOptions): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    if (opts.signal?.aborted) {
+      resolve({ exitCode: null, timedOut: false, aborted: true, durationMs: 0, stdoutTail: "", stderrTail: "" });
+      return;
+    }
     const stdout = new TailBuffer(TAIL_BYTES);
     const stderr = new TailBuffer(TAIL_BYTES);
     let timedOut = false;
+    let aborted = false;
+    let killing = false;
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
@@ -64,35 +74,51 @@ export function execCommand(opts: ExecOptions): Promise<ExecResult> {
       env: process.env,
     });
 
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(graceTimer);
+      opts.signal?.removeEventListener("abort", onAbort);
+    };
     const finish = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      clearTimeout(graceTimer);
+      cleanup();
       resolve({
         exitCode,
         timedOut,
+        aborted,
         durationMs: Date.now() - start,
         stdoutTail: stdout.toString(),
         stderrTail: stderr.toString(),
       });
     };
+    const killTree = () => {
+      if (killing) return;
+      killing = true;
+      clearTimeout(timer);
+      if (child.pid !== undefined) treeKill(child.pid, "SIGKILL", () => undefined);
+      graceTimer = setTimeout(() => finish(null), KILL_GRACE_MS);
+    };
+    function onAbort() {
+      if (settled || killing) return;
+      aborted = true;
+      killTree();
+    }
 
     child.stdout?.on("data", (c: Buffer) => stdout.push(c));
     child.stderr?.on("data", (c: Buffer) => stderr.push(c));
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      clearTimeout(graceTimer);
+      cleanup();
       reject(err);
     });
     child.on("close", (code) => finish(code));
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
 
     timer = setTimeout(() => {
       timedOut = true;
-      if (child.pid !== undefined) treeKill(child.pid, "SIGKILL", () => undefined);
-      graceTimer = setTimeout(() => finish(null), KILL_GRACE_MS);
+      killTree();
     }, opts.timeoutSec * 1000);
   });
 }
