@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { AgentInputSchema, DecisionInputSchema, DocInputSchema, NotesPatchSchema } from "@harness/core";
+import { repoRoot, touchSession } from "./shared.js";
 import type { ToolDef } from "./types.js";
-
-const repoRoot = z
-  .string()
-  .optional()
-  .describe("Absolute path of your worktree. Optional when the client reports exactly one workspace root.");
 
 export const knowledgeTools: ToolDef[] = [
   {
@@ -40,7 +36,8 @@ export const knowledgeTools: ToolDef[] = [
       "List the repo's recorded decisions, newest first. Needs a registered repo; no session required. Optional limit (1-200, default 50).",
     input: { repoRoot, limit: z.number().int().min(1).max(200).optional() },
     async handler(args, ctx) {
-      const { repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.listDecisions(repo.id, args.limit) };
     },
   },
@@ -76,7 +73,8 @@ export const knowledgeTools: ToolDef[] = [
       "Read one document (spec, plan, topic or note) with its full body by slug. Needs a registered repo; no session required. Use harness_list_docs to find slugs.",
     input: { repoRoot, slug: DocInputSchema.shape.slug },
     async handler(args, ctx) {
-      const { repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.getDoc(repo.id, args.slug) };
     },
   },
@@ -86,7 +84,8 @@ export const knowledgeTools: ToolDef[] = [
       "List the repo's documents (slug, kind, title, trigger, updatedAt; no bodies). Needs a registered repo; no session required. Optional kind filter: spec, plan, topic, note.",
     input: { repoRoot, kind: z.enum(["spec", "plan", "topic", "note"]).optional() },
     async handler(args, ctx) {
-      const { repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.listDocs(repo.id, args.kind) };
     },
   },

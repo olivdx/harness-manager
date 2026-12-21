@@ -8,12 +8,8 @@ import {
   type CheckCommand,
   type RunView,
 } from "@harness/core";
+import { repoRoot, touchSession } from "./shared.js";
 import type { ToolDef } from "./types.js";
-
-const repoRoot = z
-  .string()
-  .optional()
-  .describe("Absolute path of your worktree. Optional when the client reports exactly one workspace root.");
 
 const key = FeatureKeySchema.describe("Feature key, e.g. F01.");
 const reason = z.string().min(1).describe("Why; recorded in the feature history.");
@@ -43,7 +39,8 @@ export const featureTools: ToolDef[] = [
       ready: z.boolean().optional(),
     },
     async handler(args, ctx) {
-      const { repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      await touchSession(ctx, repo, info);
       return { data: await ctx.harness.features.list(repo.id, { state: args.state, ready: args.ready }) };
     },
   },
@@ -124,7 +121,7 @@ export const featureTools: ToolDef[] = [
       const { run, feature } = await ctx.harness.features.verify(repo, info, session, args.key, args.waitSec);
       let hint: string | undefined;
       if (isPending(run)) hint = STILL_RUNNING;
-      else if (run.status === "passed" && feature.state === "active" && run.dirty) hint = DIRTY;
+      else if (run.status === "passed" && run.dirty) hint = DIRTY;
       else if (isFailed(run)) hint = FAILED;
       return { data: { run, feature, ...(hint ? { hint } : {}) }, sessionId: session.id };
     },
@@ -179,7 +176,8 @@ export const featureTools: ToolDef[] = [
       "Fetch a verification or check run by runId (from harness_verify_feature or harness_run_checks). Needs a registered repo; no session required. Returns { run, feature } where feature is { key, state } of the feature the run verified, or null for check runs.",
     input: { repoRoot, runId: z.string().min(1) },
     async handler(args, ctx) {
-      await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      await touchSession(ctx, repo, info);
       const run = await ctx.harness.runs.get(args.runId);
       const row = await ctx.harness.prisma.verificationRun.findUnique({
         where: { id: args.runId },

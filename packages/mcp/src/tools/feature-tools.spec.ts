@@ -103,6 +103,21 @@ describe("feature tools", () => {
     );
   }, 60_000);
 
+  it("a dirty re-verify of an already passing feature still returns the dirty hint (M2)", async () => {
+    const { f, wt } = await ready();
+    await call("harness_claim_task", { repoRoot: wt, key: "F02" });
+    writeFileSync(`${wt}/f02.txt`, "x");
+    await f.git(["add", "f02.txt"], wt);
+    await f.git(["commit", "-m", "f02"], wt);
+    const first = json(await call("harness_verify_feature", { repoRoot: wt, key: "F02", waitSec: 60 }));
+    expect(first.feature.state).toBe("passing");
+    writeFileSync(`${wt}/stray.txt`, "x");
+    const again = json(await call("harness_verify_feature", { repoRoot: wt, key: "F02", waitSec: 60 }));
+    expect(again.run.dirty).toBe(true);
+    expect(again.feature.state).toBe("passing");
+    expect(again.hint).toContain("dirty working tree");
+  }, 60_000);
+
   it("a failing verification returns the failure hint", async () => {
     const { wt } = await ready();
     await call("harness_claim_task", { repoRoot: wt, key: "F02" });

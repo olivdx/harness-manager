@@ -1,11 +1,6 @@
-import { z } from "zod";
 import { HandoffInputObject, HandoffInputSchema, RepoConfigInputSchema, RepoConfigPatchSchema } from "@harness/core";
+import { repoRoot } from "./shared.js";
 import type { ToolDef } from "./types.js";
-
-const repoRoot = z
-  .string()
-  .optional()
-  .describe("Absolute path of your worktree. Optional when the client reports exactly one workspace root.");
 
 export const repoTools: ToolDef[] = [
   {

@@ -1,10 +1,12 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { createHarness, HarnessError, type Harness } from "@harness/core";
+import { createHarness, HarnessError, normalizePath, type Harness } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
 import { createRootResolver } from "../roots.js";
 import { ALL_TOOLS } from "./index.js";
@@ -128,6 +130,77 @@ describe("repo tools", () => {
   });
 });
 
+describe("failure events (I3)", () => {
+  async function sessionFor() {
+    const f = await fixture();
+    await call("harness_init", { repoRoot: f.dir, name: "ev" });
+    return json(await call("harness_get_context", { repoRoot: f.dir })).session.id as string;
+  }
+  const defOf = (sid: string, throwIt: () => unknown): ToolDef[] => [
+    {
+      name: "boom",
+      description: "d",
+      input: { repoRoot: z.string().optional() },
+      handler: async (_a, c) => {
+        c.session?.(sid);
+        throw throwIt();
+      },
+    },
+  ];
+
+  it("a HarnessError failure records code and error line in the event output", async () => {
+    const sid = await sessionFor();
+    const defs = defOf(sid, () => new HarnessError({ code: "WIP_LIMIT", error: "too many", why: "w", fix: "f" }));
+    await invokeTool(defs, "boom", {}, ctx);
+    const ev = await db.prisma.sessionEvent.findFirstOrThrow({ where: { sessionId: sid, name: "boom" } });
+    expect(ev.output).toEqual({ ok: false, code: "WIP_LIMIT", error: "too many" });
+  });
+
+  it("an unexpected failure records INTERNAL and the message, no stack", async () => {
+    const sid = await sessionFor();
+    const spy = (await import("vitest")).vi.spyOn(console, "error").mockImplementation(() => {});
+    await invokeTool(defOf(sid, () => new Error("kaboom")), "boom", {}, ctx);
+    spy.mockRestore();
+    const ev = await db.prisma.sessionEvent.findFirstOrThrow({ where: { sessionId: sid, name: "boom" } });
+    expect(ev.output).toEqual({ ok: false, code: "INTERNAL", error: "kaboom" });
+  });
+});
+
+describe("read tools touch the session (M4)", () => {
+  it("list_features, get_run, get_doc, list_docs, list_decisions record an event and refresh lastSeenAt", async () => {
+    const f = await fixture();
+    await call("harness_init", { repoRoot: f.dir, name: "touch" });
+    const sid = json(await call("harness_get_context", { repoRoot: f.dir })).session.id as string;
+    await call("harness_save_doc", { repoRoot: f.dir, slug: "d1", kind: "note", title: "t", body: "b" });
+    const reads: Array<[string, Record<string, unknown>]> = [
+      ["harness_list_features", {}],
+      ["harness_get_run", { runId: "nope" }],
+      ["harness_get_doc", { slug: "d1" }],
+      ["harness_list_docs", {}],
+      ["harness_list_decisions", {}],
+    ];
+    for (const [name, extra] of reads) {
+      await db.prisma.session.update({ where: { id: sid }, data: { lastSeenAt: new Date("2000-01-01") } });
+      await call(name, { repoRoot: f.dir, ...extra });
+      const ev = await db.prisma.sessionEvent.findFirst({ where: { sessionId: sid, name } });
+      expect(ev, name).not.toBeNull();
+      const s = await db.prisma.session.findUniqueOrThrow({ where: { id: sid } });
+      expect(s.lastSeenAt.getFullYear(), name).toBeGreaterThan(2000);
+    }
+  });
+
+  it("a read tool without an open session still works and records nothing", async () => {
+    const f = await fixture();
+    await call("harness_init", { repoRoot: f.dir, name: "nosess" });
+    const r = await call("harness_list_features", { repoRoot: f.dir });
+    expect(r.isError).toBeUndefined();
+    expect(json(r)).toEqual([]);
+  });
+});
+
+const uri = (p: string) => pathToFileURL(path.resolve(p)).href;
+const norm = (p: string) => normalizePath(path.resolve(p));
+
 describe("createRootResolver", () => {
   async function connect(roots: string[] | null) {
     const server = new McpServer({ name: "t", version: "0" });
@@ -147,12 +220,12 @@ describe("createRootResolver", () => {
   it("uses an absolute explicit arg, rejects a relative one", async () => {
     const { server } = await connect(null);
     const resolve = createRootResolver(server);
-    expect(await resolve("d:/w/app")).toBe("d:/w/app");
+    expect(await resolve(path.resolve("w/app"))).toBe(path.resolve("w/app"));
     await expect(resolve("rel/path")).rejects.toMatchObject({ code: "VALIDATION" });
   });
 
   it("two roots and no arg is VALIDATION mentioning repoRoot", async () => {
-    const { server } = await connect(["file:///d:/w/a", "file:///d:/w/b"]);
+    const { server } = await connect([uri("w/a"), uri("w/b")]);
     await expect(createRootResolver(server)(undefined)).rejects.toThrow(/repoRoot/);
   });
 
@@ -162,13 +235,13 @@ describe("createRootResolver", () => {
   });
 
   it("one root resolves to its normalized path, and the cache follows roots/list_changed", async () => {
-    const { server, client, setRoots } = await connect(["file:///d:/w/app"]);
+    const { server, client, setRoots } = await connect([uri("w/app")]);
     const resolve = createRootResolver(server);
-    expect(await resolve(undefined)).toBe("d:/w/app");
-    setRoots(["file:///d:/w/other"]);
-    expect(await resolve(undefined)).toBe("d:/w/app"); // cached
+    expect(await resolve(undefined)).toBe(norm("w/app"));
+    setRoots([uri("w/other")]);
+    expect(await resolve(undefined)).toBe(norm("w/app")); // cached
     await client.sendRootsListChanged();
     await new Promise((r) => setTimeout(r, 50));
-    expect(await resolve(undefined)).toBe("d:/w/other");
+    expect(await resolve(undefined)).toBe(norm("w/other"));
   });
 });

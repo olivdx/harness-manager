@@ -217,6 +217,19 @@ describe("SessionService", () => {
     expect(touched.lastSeenAt.getTime()).toBeGreaterThanOrEqual(session.lastSeenAt.getTime());
   });
 
+  it("touchOpen returns null without a session and otherwise refreshes lastSeenAt and pid", async () => {
+    const { repo, info } = await setup("s4t");
+    let clock = new Date("2030-01-01T00:00:00Z");
+    const sessions = new SessionService(deps({ now: () => clock, pid: 4242 }));
+    expect(await sessions.touchOpen(repo, info)).toBeNull();
+    const { session } = await sessions.openOrReuse(repo, info);
+    clock = new Date("2030-01-01T00:01:00Z");
+    const touched = await sessions.touchOpen(repo, info);
+    expect(touched?.id).toBe(session.id);
+    expect(touched!.lastSeenAt.toISOString()).toBe("2030-01-01T00:01:00.000Z");
+    expect(touched!.pid).toBe(4242);
+  });
+
   it("close refuses an already closed or abandoned session and keeps the first report", async () => {
     const { sessions, repo, info } = await setup("s7");
     const { session } = await sessions.openOrReuse(repo, info);

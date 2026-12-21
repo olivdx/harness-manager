@@ -80,6 +80,16 @@ export class SessionService {
     });
   }
 
+  /** Like requireOpen, but a worktree without an open session is not an error: returns null. */
+  async touchOpen(repo: Repo, info: WorktreeInfo): Promise<Session | null> {
+    const open = await this.findOpen(repo.id, info.worktreePath);
+    if (!open) return null;
+    return this.deps.prisma.session.update({
+      where: { id: open.id },
+      data: { lastSeenAt: this.deps.now(), pid: this.deps.pid },
+    });
+  }
+
   /** Closes an open session; a session already closed (or abandoned) keeps its first report. */
   async close(sessionId: string, data: CloseData): Promise<Session> {
     const { prisma } = this.deps;
