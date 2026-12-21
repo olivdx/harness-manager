@@ -22,6 +22,9 @@
       ],
       "@harness/mcp": [
         "packages/mcp/src/lib.ts"
+      ],
+      "@harness/api": [
+        "packages/api/src/index.ts"
       ]
     }
   },

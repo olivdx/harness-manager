@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { HarnessError, isAllowedHost, withDbErrors, type Harness } from "@harness/core";
 import { registerGlobalRoutes } from "./routes/global.js";
 import { registerRepoRoutes } from "./routes/repos.js";
@@ -9,10 +9,15 @@ function redactUrls(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1***@");
 }
 
+export interface BuildAppOptions {
+  /** Fastify server options, merged over `{ logger: false }` (the host server sets its timeouts here). */
+  fastify?: FastifyServerOptions;
+}
+
 /** Read-only REST API over `harness.read`. Every route is GET. */
-export async function buildApp(harness: Harness): Promise<FastifyInstance> {
+export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   // Fastify's logger stays off (no per-request lines); unexpected 500s are written to stderr below.
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, ...opts.fastify });
 
   app.addHook("onRequest", async (req, reply) => {
     if (!isAllowedHost(req.headers.host)) return reply.code(403).send({ error: "forbidden host" });
