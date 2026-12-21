@@ -4,17 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "packageManager": "pnpm@9.15.4",
-  "pnpm": {
-    "overrides": {
-      "better-sqlite3": "11.10.0"
-    }
-  },
   "scripts": {
     "test": "vitest run",
     "build": "nx run-many -t build",
-    "postinstall": "prisma generate && pnpm --filter @harness/mcp build",
+    "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
-    "prisma:push": "prisma db push"
+    "db:migrate": "prisma migrate deploy"
   },
   "devDependencies": {
     "nx": "^20.3.0",

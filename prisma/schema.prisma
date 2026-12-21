@@ -4,79 +4,242 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
+}
+
+enum RepoStatus {
+  initializing
+  ready
+}
+
+enum FeatureState {
+  not_started
+  active
+  blocked
+  passing
+  merged
+}
+
+enum SessionStatus {
+  open
+  clean
+  unclean
+  abandoned
+}
+
+enum DocKind {
+  spec
+  plan
+  topic
+  note
+}
+
+enum RunKind {
+  feature
+  check
+  setup
+}
+
+enum RunStatus {
+  queued
+  running
+  passed
+  failed
+  timed_out
+  error
+}
+
+enum EventKind {
+  tool_call
+  state_change
+  run
 }
 
 model Repo {
-  id                String     @id @default(cuid())
-  name              String
-  path              String     @unique
-  description       String?
-  hardConstraints   String     @default("[]")
-  langfuseProjectId String?
-  features          Feature[]
-  agents            Agent[]
-  decisions         Decision[]
-  progress          Progress?
-  sessions          Session[]
-  indexedAt         DateTime?
+  id              String     @id @default(cuid())
+  rootCommit      String     @unique // repo key
+  name            String
+  localPath       String // main checkout, display only
+  remoteUrl       String?
+  mainBranch      String? // null = auto-detect
+  description     String?
+  status          RepoStatus @default(initializing)
+  hardConstraints Json       @default("[]") // string[]
+  setupCommand    String? // e.g. "pnpm install"
+  checkCommands   Json       @default("[]") // {name, command, timeoutSec, exclusive}[]
+  debugPatterns   Json       @default("[]") // regex; empty = defaults
+  traceGuard      Json       @default("{}") // overrides default list (spec 12.4)
+  shell           String? // null = OS default shell
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  features         Feature[]
+  agents           Agent[]
+  decisions        Decision[]
+  notes            RepoNotes?
+  documents        Document[]
+  sessions         Session[]
+  verificationRuns VerificationRun[]
 }
 
+// Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
+//   CREATE UNIQUE INDEX "Feature_claim_wip_key" ON "Feature"("claimWorktree") WHERE "state" IN ('active', 'blocked');
 model Feature {
-  id           String  @id @default(cuid())
-  repoId       String
-  repo         Repo    @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  featureId    String
-  behavior     String
-  verification String
-  state        String
-  evidence     String?
-  @@unique([repoId, featureId])
+  id                   String       @id @default(cuid())
+  repoId               String
+  key                  String // "F01"
+  behavior             String
+  verification         String // shell command; exit 0 = pass
+  timeoutSec           Int?
+  exclusive            Boolean      @default(false) // runs exclusively within the repo
+  dependsOn            Json         @default("[]") // keys that must be merged first
+  state                FeatureState @default(not_started)
+  blockedReason        String?
+  // claim
+  claimWorktree        String? // worktree path holding the claim
+  claimBranch          String?
+  claimedAt            DateTime?
+  pauseNote            String?
+  // result
+  passedRunId          String?      @unique // run that promoted it to passing
+  stale                Boolean      @default(false)
+  regressed            Boolean      @default(false)
+  mergedAt             DateTime?
+  verificationEditedAt DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  repo      Repo              @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  passedRun VerificationRun?  @relation("PassedRun", fields: [passedRunId], references: [id], onDelete: SetNull)
+  runs      VerificationRun[] @relation("FeatureRuns")
+
+  @@unique([repoId, key])
+  @@index([repoId, state])
 }
 
 model Agent {
-  id           String @id @default(cuid())
+  id           String  @id @default(cuid())
   repoId       String
-  repo         Repo   @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  agentId      String
+  key          String
   role         String
   model        String?
-  tools        String?  // JSON-encoded string[]
+  tools        Json    @default("[]")
   instructions String
-  @@unique([repoId, agentId])
+
+  repo Repo @relation(fields: [repoId], references: [id], onDelete: Cascade)
+
+  @@unique([repoId, key])
 }
 
 model Decision {
-  id         String @id @default(cuid())
-  repoId     String
-  repo       Repo   @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  decisionId String
-  date       String
-  title      String
-  rationale  String
-  rejected   String?
-  @@unique([repoId, decisionId])
+  id          String   @id @default(cuid())
+  repoId      String
+  key         String
+  date        String
+  title       String
+  rationale   String
+  rejected    String?
+  constraints String?
+  createdAt   DateTime @default(now())
+
+  repo Repo @relation(fields: [repoId], references: [id], onDelete: Cascade)
+
+  @@unique([repoId, key])
 }
 
-model Progress {
-  id            String  @id @default(cuid())
-  repoId        String  @unique
-  repo          Repo    @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  currentCommit String?
-  testStatus    String?
-  updatedAt     String
-  completed     String  // JSON-encoded string[]
-  inProgress    String
-  blocked       String
-  nextSteps     String
+model RepoNotes {
+  repoId      String   @id
+  knownIssues Json     @default("[]")
+  nextSteps   Json     @default("[]")
+  updatedAt   DateTime @updatedAt
+
+  repo Repo @relation(fields: [repoId], references: [id], onDelete: Cascade)
 }
 
+model Document {
+  id          String   @id @default(cuid())
+  repoId      String
+  kind        DocKind
+  slug        String
+  title       String
+  trigger     String?
+  body        String // markdown
+  featureKeys Json     @default("[]")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  repo Repo @relation(fields: [repoId], references: [id], onDelete: Cascade)
+
+  @@unique([repoId, slug])
+}
+
+// Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
+//   CREATE UNIQUE INDEX "Session_open_worktree_key" ON "Session"("worktreePath") WHERE "status" = 'open';
 model Session {
-  id              String   @id @default(cuid())
-  repoId          String
-  repo            Repo     @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  langfuseTraceId String?
-  startedAt       DateTime
-  endedAt         DateTime?
-  summary         String?
+  id            String        @id @default(cuid())
+  repoId        String
+  worktreePath  String
+  status        SessionStatus @default(open)
+  branch        String
+  startCommit   String
+  endCommit     String?
+  pid           Int // MCP process that last touched it
+  lastSeenAt    DateTime      @default(now())
+  startedAt     DateTime      @default(now())
+  endedAt       DateTime?
+  summary       String?
+  notes         Json? // {completed, nextSteps, knownIssues, testStatus}
+  handoffReport Json?
+  forceReason   String?
+
+  repo   Repo           @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  events SessionEvent[]
+
+  @@index([repoId, status])
+}
+
+model SessionEvent {
+  id         String    @id @default(cuid())
+  sessionId  String
+  at         DateTime  @default(now())
+  kind       EventKind
+  name       String
+  input      Json?
+  output     Json?
+  ok         Boolean
+  durationMs Int?
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, at])
+}
+
+model VerificationRun {
+  id         String    @id @default(cuid())
+  repoId     String
+  sessionId  String?
+  featureId  String?
+  kind       RunKind
+  status     RunStatus
+  command    String
+  cwd        String // worktree
+  shell      String?
+  exclusive  Boolean   @default(false)
+  pid        Int?
+  exitCode   Int?
+  durationMs Int?
+  stdoutTail String    @default("")
+  stderrTail String    @default("")
+  branch     String
+  commitSha  String
+  dirty      Boolean
+  mergeBase  String?
+  diffStat   Json?
+  queuedAt   DateTime  @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  repo      Repo     @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  feature   Feature? @relation("FeatureRuns", fields: [featureId], references: [id], onDelete: SetNull)
+  passedFor Feature? @relation("PassedRun")
 }

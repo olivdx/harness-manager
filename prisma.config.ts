@@ -8,6 +8,6 @@ export default defineConfig({
   },
   datasource: {
     // Prisma v7: URL lives in prisma.config.ts, not schema.prisma (see upgrade guide)
-    url: process.env.HARNESS_DB_URL ?? "file:./prisma/dev.db",
+    url: process.env.HARNESS_DATABASE_URL ?? "postgresql://harness:harness@localhost:5434/harness",
   },
 });

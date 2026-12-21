@@ -1,21 +1,25 @@
 import { PrismaClient } from "../generated/prisma/client.js";
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { PrismaPg } from "@prisma/adapter-pg";
+
+export const DEFAULT_DATABASE_URL = "postgresql://harness:harness@localhost:5434/harness";
 
 let client: PrismaClient | undefined;
 
 function createClient(url: string): PrismaClient {
-  const adapter = new PrismaBetterSqlite3({ url });
+  const parsed = new URL(url);
+  const schema = parsed.searchParams.get("schema") ?? undefined;
+  parsed.searchParams.delete("schema");
+  const adapter = new PrismaPg({ connectionString: parsed.toString() }, schema ? { schema } : undefined);
   return new PrismaClient({ adapter });
 }
 
-/** Lazy singleton. Accepts an override URL for tests (temp db files). */
+/** Lazy singleton when no URL is given; an explicit URL always builds a fresh client (tests). */
 export function getPrisma(databaseUrl?: string): PrismaClient {
   if (databaseUrl) {
     return createClient(databaseUrl);
   }
   if (!client) {
-    const url = process.env.HARNESS_DB_URL ?? "file:./prisma/dev.db";
-    client = createClient(url);
+    client = createClient(process.env.HARNESS_DATABASE_URL ?? DEFAULT_DATABASE_URL);
   }
   return client;
 }
