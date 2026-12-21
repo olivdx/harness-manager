@@ -34,16 +34,22 @@ function regexSource(what: string, flags: string) {
 }
 
 const nonBlank = (what: string) => z.string().refine((s) => s.trim().length > 0, `${what} must be a non-empty string`);
+const trimmed = (what: string) => nonBlank(what).transform((s) => s.trim());
+/** ".PY " becomes "py": the scan compares bare lower-case extensions. */
+const extension = z
+  .string()
+  .transform((s) => s.trim().replace(/^\.+/, "").trim().toLowerCase())
+  .refine((s) => s.length > 0, "debug pattern extension must be a non-empty string");
 
 /** Replaces the default debug/leftover patterns (domain/scan.ts) for the handoff `debug` check. */
 export const DebugPatternSchema = z.object({
   pattern: regexSource("debug pattern", ""),
-  extensions: z.array(nonBlank("debug pattern extension")).min(1, notEmpty("extensions")).optional(),
+  extensions: z.array(extension).min(1, notEmpty("extensions")).optional(),
 });
 
 /** Each present key replaces that default list (spec §12.4). */
 export const TraceGuardSchema = z.object({
-  files: z.array(nonBlank("trace guard file glob")).min(1, notEmpty("traceGuard.files")).optional(),
+  files: z.array(trimmed("trace guard file glob")).min(1, notEmpty("traceGuard.files")).optional(),
   commits: z.array(regexSource("trace guard commit pattern", "im")).min(1, notEmpty("traceGuard.commits")).optional(),
 });
 export type TraceGuard = z.infer<typeof TraceGuardSchema>;

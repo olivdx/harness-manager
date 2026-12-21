@@ -67,6 +67,16 @@ describe("input schemas", () => {
     expect(RepoConfigPatchSchema.parse({ traceGuard: {} })).toEqual({ traceGuard: {} });
   });
 
+  it("normalizes debug extensions and trims globs", () => {
+    const r = RepoConfigPatchSchema.parse({
+      debugPatterns: [{ pattern: "x", extensions: [".PY", " .Ts ", "js"] }],
+      traceGuard: { files: ["  **/AGENTS.md "] },
+    });
+    expect(r.debugPatterns![0]!.extensions).toEqual(["py", "ts", "js"]);
+    expect(r.traceGuard!.files).toEqual(["**/AGENTS.md"]);
+    expect(RepoConfigPatchSchema.safeParse({ debugPatterns: [{ pattern: "x", extensions: ["."] }] }).success).toBe(false);
+  });
+
   it("rejects invalid regexes, naming the pattern", () => {
     const debug = RepoConfigPatchSchema.safeParse({ debugPatterns: [{ pattern: "console.log(" }] });
     expect(debug.success).toBe(false);

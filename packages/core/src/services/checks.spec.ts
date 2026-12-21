@@ -301,6 +301,19 @@ describe("ChecksService.handoff", () => {
     expect(r.clean).toBe(true);
   }, 60_000);
 
+  it("scans the worker's own merge commit, and bases the squash recipe on the merge-base with main", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    await commitIn(env, w.dir, { "mine.txt": "fine" }, "worker change");
+    await commitIn(env, env.git.dir, { "user.txt": "u" }, "user work");
+    await env.git.git(["merge", "-m", "merge main\n\nCo-Authored-By: Claude <noreply@anthropic.com>", "main"], w.dir);
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(names(r)).toEqual(["trace_commits"]);
+    const base = await env.git.git(["merge-base", "HEAD", "main"], w.dir);
+    expect(base.trim()).not.toBe(w.session.startCommit);
+    expect(r.issues[0]!.fix).toContain(`git reset --soft ${base.trim()}`);
+  }, 60_000);
+
   it("after a rebase onto main, flags only the worker's own lines and commits", async () => {
     const env = await setup();
     const w = await claimed(env);

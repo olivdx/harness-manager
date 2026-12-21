@@ -16,6 +16,7 @@ import {
   commitMessages,
   headOf,
   isDirty,
+  isAncestor,
   mergeBase,
   resolveMain,
   trackedFiles,
@@ -209,6 +210,21 @@ export class ChecksService {
     });
   }
 
+  /**
+   * Base for the squash recipe: merge-base(HEAD, main) when it descends from startCommit (main was merged or
+   * rebased in during the session, so resetting to startCommit would swallow main's commits); else startCommit.
+   */
+  private async squashBase(cwd: string, startCommit: string, head: string, mainCommit: string | null): Promise<string> {
+    if (mainCommit === null) return startCommit;
+    try {
+      const base = await mergeBase(cwd, head, mainCommit);
+      if (base !== startCommit && (await isAncestor(cwd, startCommit, base))) return base;
+    } catch {
+      // unrelated histories or a vanished start commit: fall back to startCommit
+    }
+    return startCommit;
+  }
+
   async readiness(
     repo: Repo,
     info: WorktreeInfo,
@@ -379,7 +395,8 @@ export class ChecksService {
     try {
       const commits = await commitMessages(cwd, session.startCommit, head, {
         exclude: mainCommit ? [mainCommit] : [],
-        noMerges: true,
+        // ^main already drops main's own merges, so with main resolved the worker's merge commits are scanned too.
+        noMerges: mainCommit === null,
       });
       const hits = findTraceCommits(commits, guard.commits);
       if (hits.length > 0) {
@@ -388,7 +405,7 @@ export class ChecksService {
           error: `${hits.length} commit message line(s) carry AI attribution: ${examples(hits.map((h) => `${h.sha.slice(0, 7)} ${oneLine(h.line)}`))}`,
           why: "Managed repos must contain no traces of AI, including commit attribution.",
           fix:
-            `Rewrite this session's commits without the attribution: run \`git reset --soft ${session.startCommit}\`, ` +
+            `Rewrite this session's commits without the attribution: run \`git reset --soft ${await this.squashBase(cwd, session.startCommit, head, mainCommit)}\`, ` +
             `then make one clean commit (\`git commit -m "<message>"\`) with no AI trailer, and hand off again.`,
         });
       }
