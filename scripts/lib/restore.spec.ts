@@ -105,10 +105,19 @@ describe("restore", () => {
     expect(f.err.join("\n")).toContain("psql exit code 3");
   });
 
-  it("refuses a database name that psql would read as an option", async () => {
+  it("refuses --db values psql would read as a connection string or option", async () => {
+    for (const db of ["dbname=harness", "postgresql:///harness", "postgres://u@h/harness", "-x", "a b", ""]) {
+      const f = fakes();
+      expect(await restore({ file: good, db }, f.deps)).toBe(1);
+      expect(f.calls).toEqual([]);
+      expect(f.err.join("\n")).toContain("invalid database name");
+    }
+  });
+
+  it("accepts plain names", async () => {
     const f = fakes();
-    expect(await restore({ file: good, db: "-c" }, f.deps)).toBe(1);
-    expect(f.calls).toEqual([]);
+    expect(await restore({ file: good, db: "harness_restore_check" }, f.deps)).toBe(0);
+    expect(f.calls).toContain(`psql harness_restore_check ${good}`);
   });
 });
 

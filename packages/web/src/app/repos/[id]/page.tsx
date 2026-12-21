@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { Bot, ListChecks, Settings } from "lucide-react";
 import { features, live, repo, runStats } from "@/lib/api";
+import { countLiveAgents } from "@/lib/live";
 import { isApiProblem, load } from "@/lib/load";
 import { firstParam, type SearchParams } from "@/lib/params";
 import { ApiNotice } from "@/components/ui/ApiNotice";
@@ -34,7 +35,7 @@ export default async function RepoPage({
   const { queue } = detail;
   const tasksDone = queue.passing + queue.merged;
   const tasksTotal = Object.values(queue).reduce((sum, n) => sum + n, 0);
-  const agentsLive = liveData.agents.filter((a) => a.status !== "orphaned").length;
+  const agentsLive = countLiveAgents(liveData.agents);
   const checks = liveData.runs.length;
 
   return (
