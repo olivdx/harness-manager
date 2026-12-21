@@ -4,6 +4,7 @@ import { ChecksService } from "./services/checks.js";
 import { ContextService } from "./services/context.js";
 import { FeatureService } from "./services/features.js";
 import { KnowledgeService } from "./services/knowledge.js";
+import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
 import { SessionService } from "./services/sessions.js";
@@ -25,6 +26,7 @@ export interface Harness {
   features: FeatureService;
   checks: ChecksService;
   context: ContextService;
+  read: ReadService;
   /**
    * Stops the verification runs this process is executing (kills their commands, marks them error,
    * releases their slots), waiting at most ~5 s. Call it on exit, before abandoning sessions and
@@ -59,6 +61,7 @@ export function createHarness(opts: {
   const features = new FeatureService(deps, runs, repos);
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks);
+  const read = new ReadService(deps);
   return {
     prisma: opts.prisma,
     repos,
@@ -68,6 +71,7 @@ export function createHarness(opts: {
     features,
     checks,
     context,
+    read,
     shutdown: () => runs.shutdown(),
   };
 }

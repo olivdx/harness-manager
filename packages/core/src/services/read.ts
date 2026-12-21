@@ -1,0 +1,446 @@
+import type {
+  Agent,
+  Decision,
+  Document,
+  FeatureState,
+  Repo,
+  RepoStatus,
+  RunKind,
+  RunStatus,
+  Session,
+  SessionEvent,
+  VerificationRun,
+} from "../generated/prisma/client.js";
+import type { HarnessDeps } from "../harness.js";
+
+export type LiveStatus = "working" | "running_check" | "quiet";
+
+const QUIET_AFTER_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+const FEATURE_STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
+const FAILED_STATUSES: RunStatus[] = ["failed", "timed_out", "error"];
+
+/** An active run wins; else an event less than 5 minutes old means working; else quiet. */
+export function liveStatus(i: { lastEventAt: Date | null; hasActiveRun: boolean; now: Date }): LiveStatus {
+  if (i.hasActiveRun) return "running_check";
+  if (i.lastEventAt && i.now.getTime() - i.lastEventAt.getTime() < QUIET_AFTER_MS) return "working";
+  return "quiet";
+}
+
+export interface CheckCommand {
+  name: string;
+  command: string;
+  timeoutSec: number;
+  exclusive: boolean;
+}
+
+export interface RepoSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  status: RepoStatus;
+  localPath: string;
+  tasksDone: number;
+  tasksTotal: number;
+  agentsLive: number;
+  runsActive: number;
+  readyToMerge: number;
+  uncleanSessions: number;
+  lastActivityAt: Date | null;
+}
+
+export interface RepoDetail extends RepoSummary {
+  rootCommit: string;
+  remoteUrl: string | null;
+  mainBranch: string | null;
+  setupCommand: string | null;
+  shell: string | null;
+  hardConstraints: string[];
+  checkCommands: CheckCommand[];
+  queue: Record<FeatureState, number>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface LiveAgent {
+  sessionId: string | null;
+  repoId: string;
+  repoName: string;
+  worktreePath: string;
+  branch: string | null;
+  status: LiveStatus | "orphaned";
+  claim: { key: string; behavior: string; state: FeatureState } | null;
+  lastEvent: { name: string; at: Date; ok: boolean } | null;
+  startedAt: Date | null;
+}
+
+export interface LiveRun {
+  id: string;
+  repoId: string;
+  worktreePath: string;
+  kind: RunKind;
+  command: string;
+  status: "queued" | "running";
+  elapsedMs: number;
+  featureKey: string | null;
+}
+
+export interface DiffStat {
+  files: number;
+  insertions: number;
+  deletions: number;
+}
+
+export interface FeatureRow {
+  id: string;
+  key: string;
+  behavior: string;
+  verification: string;
+  state: FeatureState;
+  dependsOn: string[];
+  claimWorktree: string | null;
+  claimBranch: string | null;
+  pauseNote: string | null;
+  blockedReason: string | null;
+  stale: boolean;
+  regressed: boolean;
+  verificationEdited: boolean;
+  mergedAt: Date | null;
+  lastRun: { id: string; status: RunStatus; durationMs: number | null; finishedAt: Date | null } | null;
+  passedRun: { id: string; commitSha: string; branch: string; diffStat: DiffStat | null } | null;
+}
+
+export interface RunStatDay {
+  date: string;
+  passed: number;
+  failed: number;
+}
+
+export type SessionDetail = Session & { events: SessionEvent[] };
+export type RunDetail = VerificationRun & { featureKey: string | null };
+export interface TimelineEntry {
+  at: Date;
+  kind: "state_change" | "run";
+  label: string;
+  runId?: string;
+}
+export interface RepoNotesView {
+  knownIssues: string[];
+  nextSteps: string[];
+  updatedAt: Date | null;
+}
+export type DocListItem = Omit<Document, "body">;
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+function diffStatOf(v: unknown): DiffStat | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const n = (x: unknown) => (typeof x === "number" ? x : 0);
+  return { files: n(o.files), insertions: n(o.insertions), deletions: n(o.deletions) };
+}
+
+function emptyQueue(): Record<FeatureState, number> {
+  return { not_started: 0, active: 0, blocked: 0, passing: 0, merged: 0 };
+}
+
+function utcDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Read-only projections for the dashboard/API. Never writes. */
+export class ReadService {
+  constructor(private readonly deps: HarnessDeps) {}
+
+  private async summaries(repoId?: string): Promise<Array<RepoSummary & { _row: unknown }>> {
+    const { prisma } = this.deps;
+    const where = repoId ? { repoId } : {};
+    const [repos, featureG, sessionG, runG, activity] = await Promise.all([
+      prisma.repo.findMany({ where: repoId ? { id: repoId } : {}, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+      prisma.feature.groupBy({ by: ["repoId", "state"], where, _count: { _all: true } }),
+      prisma.session.groupBy({ by: ["repoId", "status"], where, _count: { _all: true } }),
+      prisma.verificationRun.groupBy({ by: ["repoId", "status"], where, _count: { _all: true } }),
+      prisma.$queryRaw<Array<{ repoId: string; at: Date }>>`
+        SELECT s."repoId" AS "repoId", MAX(e."at") AS "at"
+        FROM "SessionEvent" e JOIN "Session" s ON s."id" = e."sessionId"
+        GROUP BY s."repoId"`,
+    ]);
+    const lastAt = new Map(activity.map((a) => [a.repoId, a.at]));
+    return repos.map((r) => {
+      const f = (state: FeatureState) =>
+        featureG.find((g) => g.repoId === r.id && g.state === state)?._count._all ?? 0;
+      const s = (status: string) => sessionG.find((g) => g.repoId === r.id && g.status === status)?._count._all ?? 0;
+      const run = (status: string) => runG.find((g) => g.repoId === r.id && g.status === status)?._count._all ?? 0;
+      return {
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        status: r.status,
+        localPath: r.localPath,
+        tasksDone: f("passing") + f("merged"),
+        tasksTotal: FEATURE_STATES.reduce((n, st) => n + f(st), 0),
+        agentsLive: s("open"),
+        runsActive: run("queued") + run("running"),
+        readyToMerge: f("passing"),
+        uncleanSessions: s("unclean"),
+        lastActivityAt: lastAt.get(r.id) ?? null,
+        _row: r,
+      };
+    });
+  }
+
+  async listRepos(): Promise<RepoSummary[]> {
+    return (await this.summaries()).map(({ _row, ...s }) => s);
+  }
+
+  async repo(id: string): Promise<RepoDetail | null> {
+    const [s] = await this.summaries(id);
+    if (!s) return null;
+    const { _row, ...summary } = s;
+    const r = _row as Repo;
+    const groups = await this.deps.prisma.feature.groupBy({
+      by: ["state"],
+      where: { repoId: id },
+      _count: { _all: true },
+    });
+    const queue = emptyQueue();
+    for (const g of groups) queue[g.state] = g._count._all;
+    return {
+      ...summary,
+      rootCommit: r.rootCommit,
+      remoteUrl: r.remoteUrl,
+      mainBranch: r.mainBranch,
+      setupCommand: r.setupCommand,
+      shell: r.shell,
+      hardConstraints: strings(r.hardConstraints),
+      checkCommands: Array.isArray(r.checkCommands) ? (r.checkCommands as unknown as CheckCommand[]) : [],
+      queue,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
+  }
+
+  async live(repoId?: string, now: Date = this.deps.now()): Promise<{ agents: LiveAgent[]; runs: LiveRun[] }> {
+    const { prisma } = this.deps;
+    const repoWhere = repoId ? { repoId } : {};
+    const [sessions, wip, activeRuns] = await Promise.all([
+      prisma.session.findMany({
+        where: { ...repoWhere, status: "open" },
+        include: { repo: { select: { name: true } } },
+        orderBy: { startedAt: "asc" },
+      }),
+      prisma.feature.findMany({
+        where: { ...repoWhere, state: { in: ["active", "blocked"] }, claimWorktree: { not: null } },
+        include: { repo: { select: { name: true } } },
+        orderBy: { key: "asc" },
+      }),
+      prisma.verificationRun.findMany({
+        where: { ...repoWhere, status: { in: ["queued", "running"] } },
+        include: { feature: { select: { key: true } } },
+        orderBy: { queuedAt: "asc" },
+      }),
+    ]);
+    const lastEvents = sessions.length
+      ? await prisma.sessionEvent.findMany({
+          where: { sessionId: { in: sessions.map((s) => s.id) } },
+          orderBy: { at: "desc" },
+          distinct: ["sessionId"],
+        })
+      : [];
+    const lastBySession = new Map(lastEvents.map((e) => [e.sessionId, e]));
+    const runKey = (rid: string, wt: string) => `${rid}\u0000${wt}`;
+    const busy = new Set(activeRuns.map((r) => runKey(r.repoId, r.cwd)));
+    const claimBy = new Map(wip.map((f) => [runKey(f.repoId, f.claimWorktree ?? ""), f]));
+    const openKeys = new Set(sessions.map((s) => runKey(s.repoId, s.worktreePath)));
+
+    const agents: LiveAgent[] = sessions.map((s) => {
+      const ev = lastBySession.get(s.id);
+      const f = claimBy.get(runKey(s.repoId, s.worktreePath));
+      return {
+        sessionId: s.id,
+        repoId: s.repoId,
+        repoName: s.repo.name,
+        worktreePath: s.worktreePath,
+        branch: s.branch,
+        status: liveStatus({
+          lastEventAt: ev?.at ?? null,
+          hasActiveRun: busy.has(runKey(s.repoId, s.worktreePath)),
+          now,
+        }),
+        claim: f ? { key: f.key, behavior: f.behavior, state: f.state } : null,
+        lastEvent: ev ? { name: ev.name, at: ev.at, ok: ev.ok } : null,
+        startedAt: s.startedAt,
+      };
+    });
+    for (const f of wip) {
+      const wt = f.claimWorktree as string;
+      if (openKeys.has(runKey(f.repoId, wt))) continue;
+      agents.push({
+        sessionId: null,
+        repoId: f.repoId,
+        repoName: f.repo.name,
+        worktreePath: wt,
+        branch: f.claimBranch,
+        status: "orphaned",
+        claim: { key: f.key, behavior: f.behavior, state: f.state },
+        lastEvent: null,
+        startedAt: null,
+      });
+    }
+    const runs: LiveRun[] = activeRuns.map((r) => ({
+      id: r.id,
+      repoId: r.repoId,
+      worktreePath: r.cwd,
+      kind: r.kind,
+      command: r.command,
+      status: r.status as "queued" | "running",
+      elapsedMs: Math.max(0, now.getTime() - (r.startedAt ?? r.queuedAt).getTime()),
+      featureKey: r.feature?.key ?? null,
+    }));
+    return { agents, runs };
+  }
+
+  async features(repoId: string): Promise<FeatureRow[]> {
+    const { prisma } = this.deps;
+    const rows = await prisma.feature.findMany({
+      where: { repoId },
+      include: { passedRun: true },
+      orderBy: { key: "asc" },
+    });
+    if (rows.length === 0) return [];
+    const last = await prisma.verificationRun.findMany({
+      where: { featureId: { in: rows.map((r) => r.id) } },
+      orderBy: [{ queuedAt: "desc" }, { id: "desc" }],
+      distinct: ["featureId"],
+      select: { id: true, featureId: true, status: true, durationMs: true, finishedAt: true },
+    });
+    const lastBy = new Map(last.map((r) => [r.featureId, r]));
+    return rows.map((f) => {
+      const l = lastBy.get(f.id);
+      return {
+        id: f.id,
+        key: f.key,
+        behavior: f.behavior,
+        verification: f.verification,
+        state: f.state,
+        dependsOn: strings(f.dependsOn),
+        claimWorktree: f.claimWorktree,
+        claimBranch: f.claimBranch,
+        pauseNote: f.pauseNote,
+        blockedReason: f.blockedReason,
+        stale: f.stale,
+        regressed: f.regressed,
+        verificationEdited: f.verificationEditedAt !== null,
+        mergedAt: f.mergedAt,
+        lastRun: l ? { id: l.id, status: l.status, durationMs: l.durationMs, finishedAt: l.finishedAt } : null,
+        passedRun: f.passedRun
+          ? {
+              id: f.passedRun.id,
+              commitSha: f.passedRun.commitSha,
+              branch: f.passedRun.branch,
+              diffStat: diffStatOf(f.passedRun.diffStat),
+            }
+          : null,
+      };
+    });
+  }
+
+  /** Finished runs bucketed by finishedAt UTC day; today = UTC day of `now`; oldest first. */
+  async runStats(repoId: string, days: 14 | 30, now: Date = this.deps.now()): Promise<RunStatDay[]> {
+    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const from = new Date(todayStart - (days - 1) * DAY_MS);
+    const out: RunStatDay[] = [];
+    for (let i = days - 1; i >= 0; i--) out.push({ date: utcDay(new Date(todayStart - i * DAY_MS)), passed: 0, failed: 0 });
+    const byDate = new Map(out.map((d) => [d.date, d]));
+    const runs = await this.deps.prisma.verificationRun.findMany({
+      where: {
+        repoId,
+        status: { in: ["passed", ...FAILED_STATUSES] },
+        finishedAt: { gte: from, lt: new Date(todayStart + DAY_MS) },
+      },
+      select: { status: true, finishedAt: true },
+    });
+    for (const r of runs) {
+      const bucket = r.finishedAt ? byDate.get(utcDay(r.finishedAt)) : undefined;
+      if (!bucket) continue;
+      if (r.status === "passed") bucket.passed++;
+      else bucket.failed++;
+    }
+    return out;
+  }
+
+  sessions(repoId: string): Promise<Session[]> {
+    return this.deps.prisma.session.findMany({ where: { repoId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] });
+  }
+
+  session(id: string): Promise<SessionDetail | null> {
+    return this.deps.prisma.session.findUnique({
+      where: { id },
+      include: { events: { orderBy: [{ at: "asc" }, { id: "asc" }] } },
+    });
+  }
+
+  async run(id: string): Promise<RunDetail | null> {
+    const r = await this.deps.prisma.verificationRun.findUnique({
+      where: { id },
+      include: { feature: { select: { key: true } } },
+    });
+    if (!r) return null;
+    const { feature, ...rest } = r;
+    return { ...rest, featureKey: feature?.key ?? null };
+  }
+
+  async featureTimeline(featureId: string): Promise<TimelineEntry[]> {
+    const { prisma } = this.deps;
+    const f = await prisma.feature.findUnique({ where: { id: featureId }, select: { key: true, repoId: true } });
+    if (!f) return [];
+    const [events, runs] = await Promise.all([
+      prisma.sessionEvent.findMany({
+        where: { kind: "state_change", name: { startsWith: `${f.key}: ` }, session: { repoId: f.repoId } },
+      }),
+      prisma.verificationRun.findMany({ where: { featureId } }),
+    ]);
+    const out: TimelineEntry[] = [
+      ...events.map((e): TimelineEntry => ({ at: e.at, kind: "state_change", label: e.name })),
+      ...runs.map(
+        (r): TimelineEntry => ({
+          at: r.finishedAt ?? r.startedAt ?? r.queuedAt,
+          kind: "run",
+          label: `${r.kind} run ${r.status}`,
+          runId: r.id,
+        }),
+      ),
+    ];
+    return out.sort((a, b) => a.at.getTime() - b.at.getTime());
+  }
+
+  async notes(repoId: string): Promise<RepoNotesView> {
+    const n = await this.deps.prisma.repoNotes.findUnique({ where: { repoId } });
+    return { knownIssues: strings(n?.knownIssues), nextSteps: strings(n?.nextSteps), updatedAt: n?.updatedAt ?? null };
+  }
+
+  decisions(repoId: string): Promise<Decision[]> {
+    return this.deps.prisma.decision.findMany({
+      where: { repoId },
+      orderBy: [{ createdAt: "desc" }, { key: "desc" }],
+    });
+  }
+
+  agents(repoId: string): Promise<Agent[]> {
+    return this.deps.prisma.agent.findMany({ where: { repoId }, orderBy: { key: "asc" } });
+  }
+
+  docs(repoId: string): Promise<DocListItem[]> {
+    return this.deps.prisma.document.findMany({
+      where: { repoId },
+      omit: { body: true },
+      orderBy: [{ kind: "asc" }, { slug: "asc" }],
+    });
+  }
+
+  doc(repoId: string, slug: string): Promise<Document | null> {
+    return this.deps.prisma.document.findUnique({ where: { repoId_slug: { repoId, slug } } });
+  }
+}

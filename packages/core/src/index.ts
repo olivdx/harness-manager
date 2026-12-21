@@ -10,6 +10,24 @@ export {
   type UnmanagedContext,
 } from "./services/context.js";
 export { recordEvent } from "./services/events.js";
+export {
+  ReadService,
+  liveStatus,
+  type CheckCommand,
+  type DiffStat,
+  type DocListItem,
+  type FeatureRow,
+  type LiveAgent,
+  type LiveRun,
+  type LiveStatus,
+  type RepoDetail,
+  type RepoNotesView,
+  type RepoSummary,
+  type RunDetail,
+  type RunStatDay,
+  type SessionDetail,
+  type TimelineEntry,
+} from "./services/read.js";
 export { RepoService } from "./services/repos.js";
 export { SessionService, type CloseData } from "./services/sessions.js";
 export { KnowledgeService, type DocSummary } from "./services/knowledge.js";
