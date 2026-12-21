@@ -68,6 +68,35 @@ describe("createMcpServer", () => {
     expect(await promptText("harness-plan", { goal: "ship billing" })).toContain("ship billing");
   });
 
+  it("harness-plan works without a goal (M3)", async () => {
+    expect(await promptText("harness-plan", {})).toContain("ask the user for the goal");
+    expect(await promptText("harness-plan")).toContain("ask the user for the goal");
+  });
+
+  it("every worktree prompt says to pass repoRoot on every call (I1)", async () => {
+    for (const n of ["harness-worker", "harness-start", "harness-end", "harness-plan", "harness-dispatch"]) {
+      expect(await promptText(n), n).toContain("on EVERY harness call");
+    }
+  });
+
+  it("worker and end prompts have an exit when the task cannot pass (I2)", async () => {
+    for (const n of ["harness-worker", "harness-end"]) {
+      const t = await promptText(n);
+      expect(t, n).toContain("harness_release_task");
+      expect(t, n).toContain('to: "blocked"');
+      expect(t, n).toContain("pauseNote");
+    }
+    expect(await promptText("harness-dispatch")).toContain("harness_release_task");
+  });
+
+  it("prompts that open a session hand it off (M13), except harness-start", async () => {
+    for (const n of ["harness-init", "harness-plan", "harness-dispatch", "harness-worker"]) {
+      expect(await promptText(n), n).toContain("harness_handoff");
+    }
+    expect(await promptText("harness-init")).toMatch(/harness_handoff/);
+    expect(await promptText("harness-start")).not.toContain("harness_handoff");
+  });
+
   it("every harness_* token in prompts is a real tool", () => {
     const known = new Set<string>(HARNESS_TOOL_NAMES);
     for (const p of PROMPTS) {
