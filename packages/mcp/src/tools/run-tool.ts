@@ -1,0 +1,93 @@
+import { z } from "zod";
+import { HarnessError, recordEvent, withDbErrors } from "@harness/core";
+import type { ToolContext, ToolDef, ToolResult } from "./types.js";
+
+export type { ToolContext, ToolDef, ToolOutcome, ToolResult } from "./types.js";
+
+const PROGRESS_INTERVAL_MS = 10_000;
+
+const text = (t: string, isError = false): ToolResult => ({
+  content: [{ type: "text", text: t }],
+  ...(isError ? { isError: true } : {}),
+});
+
+function validationText(name: string, issues: z.ZodIssue[]): string {
+  const why = issues.map((i) => `${i.path.length > 0 ? i.path.join(".") : "(input)"}: ${i.message}`).join("; ");
+  return new HarnessError({
+    code: "VALIDATION",
+    error: `Invalid input for ${name}`,
+    why,
+    fix: `Fix the listed fields and call ${name} again.`,
+  }).toAgentText();
+}
+
+export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolResult> {
+  const def = defs.find((d) => d.name === name);
+  if (!def) {
+    return text(
+      new HarnessError({
+        code: "VALIDATION",
+        error: `Unknown tool ${name}`,
+        why: `${name} is not a harness tool.`,
+        fix: `Call one of: ${defs.map((d) => d.name).join(", ")}.`,
+      }).toAgentText(),
+      true,
+    );
+  }
+
+  const input = rawArgs ?? {};
+  const parsed = z.object(def.input).strict().safeParse(input);
+  if (!parsed.success) return text(validationText(name, parsed.error.issues), true);
+  const args = parsed.data as Record<string, unknown>;
+  if (def.refine) {
+    const { repoRoot: _repoRoot, ...rest } = args;
+    const refined = def.refine.safeParse(rest);
+    if (!refined.success) return text(validationText(name, refined.error.issues), true);
+  }
+
+  let sessionId: string | undefined;
+  const scoped: ToolContext = {
+    ...ctx,
+    session: (id) => {
+      sessionId = id;
+      ctx.session?.(id);
+    },
+  };
+
+  const started = Date.now();
+  const timer = setInterval(() => {
+    ctx.reportProgress("still working").catch(() => {});
+  }, PROGRESS_INTERVAL_MS);
+
+  let result: ToolResult;
+  let ok = true;
+  try {
+    const outcome = await withDbErrors(() => def.handler(args, scoped));
+    if (outcome.sessionId) sessionId = outcome.sessionId;
+    result = text(JSON.stringify(outcome.data, null, 2));
+  } catch (e) {
+    ok = false;
+    result =
+      e instanceof HarnessError
+        ? text(e.toAgentText(), true)
+        : text(
+            `ERROR: internal error\nWHY: ${e instanceof Error ? e.message : String(e)}\nFIX: retry; if it persists check the harness MCP log in the client output`,
+            true,
+          );
+  } finally {
+    clearInterval(timer);
+  }
+
+  if (sessionId) {
+    const { repoRoot: _r, ...eventInput } = args;
+    await recordEvent(ctx.harness.prisma, sessionId, {
+      kind: "tool_call",
+      name,
+      input: eventInput,
+      output: { ok },
+      ok,
+      durationMs: Date.now() - started,
+    });
+  }
+  return result;
+}
