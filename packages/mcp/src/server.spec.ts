@@ -74,8 +74,31 @@ describe("createMcpServer", () => {
     }
   });
 
-  it("a tool call over the wire returns the error text for a bad call", async () => {
-    const r = await client.callTool({ name: "harness_get_doc", arguments: { bogus: 1 } });
+  it("an unknown extra key is rejected with the harness VALIDATION text naming the key", async () => {
+    const r = await client.callTool({ name: "harness_get_doc", arguments: { slug: "x", bogus: 1 } });
+    const text = (r.content as Array<{ text: string }>)[0]!.text;
     expect(r.isError).toBe(true);
+    expect(text).toContain("ERROR: Invalid input for harness_get_doc");
+    expect(text).toContain("WHY:");
+    expect(text).toContain("bogus");
+    expect(text).toContain("FIX:");
+  });
+
+  it("a wrong type is rejected with the harness VALIDATION text", async () => {
+    const r = await client.callTool({ name: "harness_get_doc", arguments: { slug: 5 } });
+    const text = (r.content as Array<{ text: string }>)[0]!.text;
+    expect(r.isError).toBe(true);
+    expect(text).toContain("ERROR: Invalid input for harness_get_doc");
+    expect(text).toContain("slug");
+    expect(text).not.toContain("Input validation error");
+  });
+
+  it("tools/list still advertises properties and required fields", async () => {
+    const { tools } = await client.listTools();
+    const t = tools.find((x) => x.name === "harness_upsert_feature")!;
+    expect(Object.keys(t.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["key", "behavior", "verification"]));
+    expect(t.inputSchema.required?.length).toBeGreaterThan(0);
+    const get = tools.find((x) => x.name === "harness_get_doc")!;
+    expect(get.inputSchema.required).toContain("slug");
   });
 });

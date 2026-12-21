@@ -1,18 +1,32 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Harness } from "@harness/core";
+import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 import { INSTRUCTIONS } from "./instructions.js";
 import { PROMPTS } from "./prompts.js";
 import { createRootResolver } from "./roots.js";
 import { ALL_TOOLS } from "./tools/index.js";
+import type { ToolDef } from "./tools/types.js";
 import { invokeTool } from "./tools/run-tool.js";
+
+/**
+ * The SDK validates tool args with the registered schema before the handler runs and answers its own
+ * "Input validation error" text. Keep the full object schema for tools/list, but let every argument
+ * through so invokeTool's strict parse owns validation and its VALIDATION error text.
+ * (A ZodCatch/ZodEffects wrapper would hide `.shape`, and the SDK would then advertise an empty schema.)
+ */
+function passThroughSchema(shape: ToolDef["input"]): z.ZodObject<ToolDef["input"]> {
+  const schema = z.object(shape);
+  schema.safeParseAsync = async (data: unknown) => ({ success: true as const, data: data as never });
+  return schema;
+}
 
 export function createMcpServer(harness: Harness): McpServer {
   const server = new McpServer({ name: "harness-manager", version: pkg.version }, { instructions: INSTRUCTIONS });
   const resolveRepoRoot = createRootResolver(server);
 
   for (const tool of ALL_TOOLS) {
-    server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input }, async (args, extra) => {
+    server.registerTool(tool.name, { description: tool.description, inputSchema: passThroughSchema(tool.input) }, async (args, extra) => {
       const progressToken = extra._meta?.progressToken;
       let counter = 0;
       const reportProgress = async (message: string): Promise<void> => {
