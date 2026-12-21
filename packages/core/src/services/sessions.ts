@@ -80,9 +80,11 @@ export class SessionService {
     });
   }
 
-  close(sessionId: string, data: CloseData): Promise<Session> {
-    return this.deps.prisma.session.update({
-      where: { id: sessionId },
+  /** Closes an open session; a session already closed (or abandoned) keeps its first report. */
+  async close(sessionId: string, data: CloseData): Promise<Session> {
+    const { prisma } = this.deps;
+    const { count } = await prisma.session.updateMany({
+      where: { id: sessionId, status: "open" },
       data: {
         status: data.status,
         endCommit: data.endCommit,
@@ -93,6 +95,16 @@ export class SessionService {
         endedAt: this.deps.now(),
       },
     });
+    if (count === 0) {
+      const current = await prisma.session.findUnique({ where: { id: sessionId }, select: { status: true } });
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: current ? `Session ${sessionId} is already ${current.status}.` : `Session ${sessionId} does not exist.`,
+        why: "Only an open session can be handed off; a closed session keeps the report it was closed with.",
+        fix: "Call harness_get_context to open a new session for this worktree, then hand off from it.",
+      });
+    }
+    return prisma.session.findUniqueOrThrow({ where: { id: sessionId } });
   }
 
   async abandonForPid(pid: number): Promise<number> {

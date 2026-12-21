@@ -217,6 +217,35 @@ describe("SessionService", () => {
     expect(touched.lastSeenAt.getTime()).toBeGreaterThanOrEqual(session.lastSeenAt.getTime());
   });
 
+  it("close refuses an already closed or abandoned session and keeps the first report", async () => {
+    const { sessions, repo, info } = await setup("s7");
+    const { session } = await sessions.openOrReuse(repo, info);
+    const first = await sessions.close(session.id, {
+      status: "clean", endCommit: info.headSha, summary: "first", notes: {}, handoffReport: { issues: [] },
+    });
+    expect(first.status).toBe("clean");
+    expect(first.summary).toBe("first");
+    expect(first.endedAt).not.toBeNull();
+    const again = await sessions
+      .close(session.id, {
+        status: "unclean", endCommit: info.headSha, summary: "second", notes: {}, handoffReport: { issues: [{ check: "x" }] },
+        forceReason: "r",
+      })
+      .catch((e: unknown) => e);
+    expect(again).toBeInstanceOf(HarnessError);
+    expect((again as HarnessError).code).toBe("INVALID_STATE");
+    expect((again as HarnessError).fix).toContain("harness_get_context");
+    const row = await db.prisma.session.findUniqueOrThrow({ where: { id: session.id } });
+    expect(row).toMatchObject({ status: "clean", summary: "first", forceReason: null, handoffReport: { issues: [] } });
+
+    const { session: s2 } = await sessions.openOrReuse(repo, info);
+    await db.prisma.session.update({ where: { id: s2.id }, data: { status: "abandoned", endedAt: new Date() } });
+    expect(
+      await codeOf(sessions.close(s2.id, { status: "clean", endCommit: info.headSha, summary: "late", notes: {}, handoffReport: {} })),
+    ).toBe("INVALID_STATE");
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id: s2.id } })).status).toBe("abandoned");
+  });
+
   it("abandonForPid marks only that pid's sessions", async () => {
     const { repo, info } = await setup("s5");
     const other = new SessionService(deps({ pid: 987001 }));
