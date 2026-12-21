@@ -1,8 +1,7 @@
 {
   "mcpServers": {
     "harness": {
-      "command": "node",
-      "args": ["${workspaceFolder}/packages/mcp/dist/harness-mcp.mjs"]
+      "url": "http://127.0.0.1:4000/mcp"
     }
   }
 }

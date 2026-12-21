@@ -1,7 +1,7 @@
 # Harness Manager — Harness tập trung qua MCP, PostgreSQL, chạy song song nhiều agent, repo không dấu vết AI
 
 - **Ngày:** 2026-12-21
-- **Trạng thái:** Bản nháp chờ duyệt (đã qua một vòng đọc thử của reviewer)
+- **Trạng thái:** Bản nháp chờ duyệt (đã qua một vòng đọc thử của reviewer); §4.2, §5, §13.1, §14 thay một phần bởi 2026-12-21-harness-host-http-server-design.md
 - **Thay thế:** bổ sung và thay một phần [2026-06-07-harness-db-source-of-truth-design.md](2026-06-07-harness-db-source-of-truth-design.md): SQLite → PostgreSQL, bỏ Langfuse, harness tự chạy kiểm tra, hỗ trợ nhiều agent song song
 - **Tham chiếu:** khóa *Learn Harness Engineering* (https://walkinglabs.github.io/learn-harness-engineering/vi/), Bài 01–14
 
