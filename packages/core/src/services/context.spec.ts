@@ -184,6 +184,23 @@ describe("ContextService.getContext", () => {
     expect((await h.runs.get(id)).status).toBe("error");
   }, 60_000);
 
+  it("rejects with DB_UNAVAILABLE and the credentials FIX when the password is wrong", async () => {
+    const git = await createGitRepo();
+    fixtures.push(git);
+    const u = new URL(db.url);
+    u.password = "definitely-wrong";
+    const url = u.toString();
+    const prisma = getPrisma(url);
+    try {
+      const err = (await createHarness({ prisma, databaseUrl: url }).context.getContext(git.dir).catch((e: unknown) => e)) as HarnessError;
+      expect(err.code).toBe("DB_UNAVAILABLE");
+      expect(err.fix).toContain("HARNESS_DATABASE_URL");
+      expect(err.why).not.toContain("definitely-wrong");
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 60_000);
+
   it("rejects with DB_UNAVAILABLE when the database is unreachable", async () => {
     const git = await createGitRepo();
     fixtures.push(git);
