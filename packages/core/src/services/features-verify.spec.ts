@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HarnessError } from "../errors.js";
-import type { Repo, Session } from "../generated/prisma/client.js";
+import type { Prisma, Repo, Session, VerificationRun } from "../generated/prisma/client.js";
 import { inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
@@ -210,5 +210,96 @@ describe("FeatureService.refreshGitState", () => {
     expect((await get(env, "F02")).state).toBe("not_started");
     expect((await get(env, "F01")).state).toBe("passing");
     expect(w.dir).toBeTruthy();
+  }, 60_000);
+});
+
+async function mkRun(env: Env, featureId: string, over: Partial<Prisma.VerificationRunUncheckedCreateInput>): Promise<VerificationRun> {
+  return db.prisma.verificationRun.create({
+    data: {
+      repoId: env.repo.id,
+      kind: "feature",
+      status: "passed",
+      command: VERIFY,
+      cwd: "",
+      branch: "feat/a",
+      commitSha: "a".repeat(40),
+      dirty: false,
+      featureId,
+      ...over,
+    },
+  });
+}
+
+describe("verify results are tied to the claim, branch and order", () => {
+  it("refuses to re-check a passing task after the worktree switched branches", async () => {
+    const env = await setup();
+    const { w, res } = await passing(env);
+    await env.git.git(["switch", "-c", "feat/other"], w.dir);
+    const now = await inspectWorktree(w.dir);
+    expect(now.branch).toBe("feat/other");
+    expect(await code(env.features.verify(env.repo, now, w.session, "F01", 5))).toBe("INVALID_STATE");
+    const f = await get(env, "F01");
+    expect(f.passedRunId).toBe(res.run.id);
+    expect(f.regressed).toBe(false);
+  }, 60_000);
+
+  it("ignores results from another branch on every path", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const f = await get(env, "F01");
+    const other = await mkRun(env, f.id, { cwd: w.info.worktreePath, branch: "feat/other", queuedAt: new Date(Date.now() + 1000) });
+    await env.features.applyVerifyResult(f.id, other);
+    expect((await get(env, "F01")).state).toBe("active");
+  }, 60_000);
+
+  it("does not promote a run queued before the claim", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const f = await get(env, "F01");
+    const old = await mkRun(env, f.id, { cwd: w.info.worktreePath, queuedAt: new Date(f.claimedAt!.getTime() - 5000) });
+    await env.features.applyVerifyResult(f.id, old);
+    expect((await get(env, "F01")).state).toBe("active");
+  }, 60_000);
+
+  it("does not promote a run from a different cwd", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const f = await get(env, "F01");
+    const run = await mkRun(env, f.id, { cwd: w.info.worktreePath + "-elsewhere", queuedAt: new Date(Date.now() + 1000) });
+    await env.features.applyVerifyResult(f.id, run);
+    expect((await get(env, "F01")).state).toBe("active");
+  }, 60_000);
+
+  it("does not promote a run of a different command", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const f = await get(env, "F01");
+    const run = await mkRun(env, f.id, { cwd: w.info.worktreePath, command: "node -e \"1\"", queuedAt: new Date(Date.now() + 1000) });
+    await env.features.applyVerifyResult(f.id, run);
+    expect((await get(env, "F01")).state).toBe("active");
+  }, 60_000);
+
+  it("promotes a matching run (control)", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const f = await get(env, "F01");
+    const run = await mkRun(env, f.id, { cwd: w.info.worktreePath, queuedAt: new Date(Date.now() + 1000) });
+    await env.features.applyVerifyResult(f.id, run);
+    expect((await get(env, "F01")).state).toBe("passing");
+  }, 60_000);
+
+  it("ignores an older failed run on a passing task", async () => {
+    const env = await setup();
+    const { w, res } = await passing(env);
+    const f = await get(env, "F01");
+    const older = await mkRun(env, f.id, {
+      status: "failed",
+      cwd: w.info.worktreePath,
+      queuedAt: new Date(Date.now() - 60_000),
+    });
+    await env.features.applyVerifyResult(f.id, older);
+    const after = await get(env, "F01");
+    expect(after.regressed).toBe(false);
+    expect(after.passedRunId).toBe(res.run.id);
   }, 60_000);
 });

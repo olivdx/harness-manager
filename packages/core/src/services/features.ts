@@ -410,6 +410,19 @@ export class FeatureService {
     waitSec = 120,
   ): Promise<{ run: RunView; feature: Feature }> {
     const f = await this.mustGet(repo.id, key);
+    if (
+      (f.state === "active" || f.state === "passing") &&
+      f.claimWorktree === info.worktreePath &&
+      f.claimBranch !== null &&
+      info.branch !== f.claimBranch
+    ) {
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: `${key} was claimed on branch ${f.claimBranch}, but this worktree is on ${info.branch ?? "a detached HEAD"}.`,
+        why: "Verifying here would run the task's check against different code than the task was claimed on.",
+        fix: `Switch back with \`git switch ${f.claimBranch}\` in ${f.claimWorktree}, then verify.`,
+      });
+    }
     if ((f.state !== "active" && f.state !== "passing") || f.claimWorktree !== info.worktreePath) {
       const holder = f.claimWorktree;
       throw new HarnessError({
@@ -440,17 +453,23 @@ export class FeatureService {
     return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }) };
   }
 
-  /** Server-side promotion. Runs inside RunService's onFinished; never throws for expected conditions. */
+  /**
+   * Server-side promotion. Runs inside RunService's onFinished; never throws for expected conditions.
+   * A result only counts when it belongs to the current claim: same command, branch and worktree, and
+   * queued after the claim (active) or after the pass it would supersede (passing).
+   */
   async applyVerifyResult(featureId: string, run: VerificationRun): Promise<void> {
     const { prisma } = this.deps;
-    const f = await prisma.feature.findUnique({ where: { id: featureId } });
+    const f = await prisma.feature.findUnique({ where: { id: featureId }, include: { passedRun: { select: { queuedAt: true } } } });
     if (!f) return;
-    const clean = run.status === "passed" && !run.dirty && run.cwd === f.claimWorktree;
+    if (run.command !== f.verification || run.branch !== f.claimBranch || run.cwd !== f.claimWorktree) return;
+    const clean = run.status === "passed" && !run.dirty;
 
     if (f.state === "active" && clean) {
+      if (f.claimedAt === null || run.queuedAt < f.claimedAt) return;
       await this.recordPass(f, run);
       const { count } = await prisma.feature.updateMany({
-        where: { id: f.id, state: "active" },
+        where: { id: f.id, state: "active", claimWorktree: run.cwd, claimedAt: f.claimedAt },
         data: { state: "passing", passedRunId: run.id, stale: false, regressed: false },
       });
       if (count > 0 && run.sessionId) {
@@ -459,15 +478,15 @@ export class FeatureService {
       return;
     }
     if (f.state === "passing") {
+      // Verifies of one worktree can finish out of order: ignore anything older than the current pass.
+      if (f.passedRun && run.queuedAt < f.passedRun.queuedAt) return;
+      const where = { id: f.id, state: "passing" as const, passedRunId: f.passedRunId };
       if (run.status === "failed" || run.status === "timed_out") {
-        await prisma.feature.updateMany({ where: { id: f.id, state: "passing" }, data: { regressed: true } });
+        await prisma.feature.updateMany({ where, data: { regressed: true } });
       } else if (clean) {
         // A clean re-pass supersedes the earlier one: it is the commit the pass now refers to.
         await this.recordPass(f, run);
-        await prisma.feature.updateMany({
-          where: { id: f.id, state: "passing" },
-          data: { passedRunId: run.id, stale: false, regressed: false },
-        });
+        await prisma.feature.updateMany({ where, data: { passedRunId: run.id, stale: false, regressed: false } });
       }
     }
   }
