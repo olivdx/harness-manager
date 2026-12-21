@@ -1,0 +1,214 @@
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HarnessError } from "../errors.js";
+import type { Repo, Session } from "../generated/prisma/client.js";
+import { inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
+import type { HarnessDeps } from "../harness.js";
+import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import { FeatureService } from "./features.js";
+import { RepoService } from "./repos.js";
+import { RunService } from "./runs.js";
+import { SessionService } from "./sessions.js";
+
+let db: TestDb;
+const fixtures: GitFixture[] = [];
+
+const VERIFY = `node -e "require('fs').accessSync('done.txt')"`;
+
+interface Env {
+  git: GitFixture;
+  repo: Repo;
+  features: FeatureService;
+  main: { info: WorktreeInfo; session: Session };
+  wt(branch: string, dirName: string): Promise<{ dir: string; info: WorktreeInfo; session: Session }>;
+}
+
+async function setup(): Promise<Env> {
+  const git = await createGitRepo();
+  fixtures.push(git);
+  const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  const repos = new RepoService(d);
+  const sessions = new SessionService(d);
+  const features = new FeatureService(d, new RunService(d), repos);
+  let repo = await repos.init(git.dir, { name: "r" } as never);
+  repo = await db.prisma.repo.update({ where: { id: repo.id }, data: { status: "ready" } });
+  const open = async (info: WorktreeInfo) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
+  const main = await open(await inspectWorktree(git.dir));
+  return {
+    git,
+    repo,
+    features,
+    main,
+    wt: async (branch, dirName) => {
+      const dir = await git.worktree(branch, dirName);
+      return { dir, ...(await open(await inspectWorktree(dir))) };
+    },
+  };
+}
+
+async function claimed(env: Env, key: string, branch: string, dirName: string) {
+  await env.features.upsert(env.repo, env.main.session, { key, behavior: `b ${key}`, verification: VERIFY, state: "not_started" } as never);
+  const w = await env.wt(branch, dirName);
+  await env.features.claim(env.repo, w.info, w.session, key);
+  return w;
+}
+
+async function commitIn(env: Env, dir: string, files: Record<string, string>, msg: string): Promise<string> {
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), content);
+  }
+  await env.git.git(["add", "-A"], dir);
+  await env.git.git(["commit", "-m", msg], dir);
+  return env.git.git(["rev-parse", "HEAD"], dir);
+}
+
+async function get(env: Env, key: string) {
+  return db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: env.repo.id, key } } });
+}
+
+async function code(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HarnessError) return e.code;
+    throw e;
+  }
+  return "OK";
+}
+
+/** Gets F01 to `passing` on `feat/a`. */
+async function passing(env: Env) {
+  const w = await claimed(env, "F01", "feat/a", "wa");
+  await commitIn(env, w.dir, { "done.txt": "x" }, "add done");
+  const res = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+  expect(res.feature.state).toBe("passing");
+  return { w, res };
+}
+
+beforeAll(async () => {
+  db = await createTestDb();
+}, 120_000);
+afterAll(async () => {
+  for (const f of fixtures) await f.dispose();
+  await db.dispose();
+});
+
+describe("FeatureService.verify", () => {
+  it("stays active on failure, then passes after the file is committed", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    const failed = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(failed.run.status).toBe("failed");
+    expect(failed.feature.state).toBe("active");
+
+    await commitIn(env, w.dir, { "done.txt": "x" }, "add done");
+    const ok = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(ok.run.status).toBe("passed");
+    expect(ok.feature.state).toBe("passing");
+    expect(ok.feature.passedRunId).toBe(ok.run.id);
+    expect(ok.feature.claimWorktree).toBe(w.info.worktreePath);
+    const row = await db.prisma.verificationRun.findUniqueOrThrow({ where: { id: ok.run.id } });
+    expect((row.diffStat as { files: number }).files).toBeGreaterThanOrEqual(1);
+    expect(row.mergeBase).toMatch(/^[0-9a-f]{40}$/);
+    const events = await db.prisma.sessionEvent.findMany({ where: { sessionId: w.session.id, kind: "state_change" } });
+    expect(events.map((e) => e.name)).toContain("F01: active→passing");
+  }, 60_000);
+
+  it("does not count a pass on a dirty tree", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    writeFileSync(path.join(w.dir, "done.txt"), "x");
+    const res = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(res.run.status).toBe("passed");
+    expect(res.run.dirty).toBe(true);
+    expect(res.feature.state).toBe("active");
+    expect(res.feature.passedRunId).toBeNull();
+  }, 60_000);
+
+  it("refuses to verify from another worktree or an unclaimed task", async () => {
+    const env = await setup();
+    await claimed(env, "F01", "feat/a", "wa");
+    const other = await env.wt("feat/b", "wb");
+    expect(await code(env.features.verify(env.repo, other.info, other.session, "F01", 5))).toBe("INVALID_STATE");
+    await env.features.upsert(env.repo, env.main.session, { key: "F02", behavior: "b", verification: VERIFY, state: "not_started" } as never);
+    expect(await code(env.features.verify(env.repo, other.info, other.session, "F02", 5))).toBe("INVALID_STATE");
+    expect(await code(env.features.verify(env.repo, other.info, other.session, "F99", 5))).toBe("NOT_FOUND");
+  }, 60_000);
+
+  it("flags a regression when a passing task is re-verified and fails, and clears it on a pass", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    await env.git.git(["rm", "done.txt"], w.dir);
+    await env.git.git(["commit", "-m", "remove done"], w.dir);
+    const bad = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(bad.run.status).toBe("failed");
+    expect(bad.feature.state).toBe("passing");
+    expect(bad.feature.regressed).toBe(true);
+
+    await commitIn(env, w.dir, { "done.txt": "y" }, "restore");
+    const good = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(good.feature.regressed).toBe(false);
+    expect(good.feature.passedRunId).toBe(good.run.id);
+  }, 120_000);
+});
+
+describe("FeatureService.refreshGitState", () => {
+  it("marks a task merged once its passed commit is reachable from main", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    await env.git.git(["merge", "--no-ff", "-m", "merge feat/a", "feat/a"]);
+    await env.features.refreshGitState(env.repo, env.main.info, env.main.session.id);
+    const f = await get(env, "F01");
+    expect(f.state).toBe("merged");
+    expect(f.mergedAt).not.toBeNull();
+    expect(f.claimWorktree).toBeNull();
+    expect(f.claimBranch).toBeNull();
+    const events = await db.prisma.sessionEvent.findMany({ where: { sessionId: env.main.session.id, kind: "state_change" } });
+    expect(events.map((e) => e.name)).toContain("F01: passing→merged");
+    expect(w.dir).toBeTruthy();
+  }, 60_000);
+
+  it("marks a pass stale when the branch moves, and clears it when HEAD returns", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    const passed = await env.git.git(["rev-parse", "HEAD"], w.dir);
+    await commitIn(env, w.dir, { "more.txt": "m" }, "more");
+    await env.features.refreshGitState(env.repo, env.main.info);
+    expect((await get(env, "F01")).stale).toBe(true);
+    expect((await get(env, "F01")).state).toBe("passing");
+    await env.git.git(["reset", "--hard", passed], w.dir);
+    await env.features.refreshGitState(env.repo, env.main.info);
+    expect((await get(env, "F01")).stale).toBe(false);
+  }, 60_000);
+
+  it("releases the claim of an active task whose worktree vanished", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await env.git.git(["worktree", "remove", "--force", w.dir]);
+    await env.features.refreshGitState(env.repo, env.main.info, env.main.session.id);
+    const f = await get(env, "F01");
+    expect(f.state).toBe("not_started");
+    expect(f.claimWorktree).toBeNull();
+    expect(f.claimBranch).toBeNull();
+    expect(f.claimedAt).toBeNull();
+    const events = await db.prisma.sessionEvent.findMany({ where: { sessionId: env.main.session.id, kind: "state_change" } });
+    expect(events.map((e) => e.name)).toContain("F01: active→not_started");
+  }, 60_000);
+
+  it("skips a feature whose branch was deleted without aborting the refresh", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    await env.features.upsert(env.repo, env.main.session, { key: "F02", behavior: "b", verification: VERIFY, state: "not_started" } as never);
+    const w2 = await env.wt("feat/c", "wc");
+    await env.features.claim(env.repo, w2.info, w2.session, "F02");
+    rmSync(w2.dir, { recursive: true, force: true });
+    await env.git.git(["worktree", "prune"]);
+    await env.git.git(["branch", "-D", "feat/c"]);
+    await env.features.refreshGitState(env.repo, env.main.info);
+    expect((await get(env, "F02")).state).toBe("not_started");
+    expect((await get(env, "F01")).state).toBe("passing");
+    expect(w.dir).toBeTruthy();
+  }, 60_000);
+});

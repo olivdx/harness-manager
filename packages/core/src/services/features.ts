@@ -1,13 +1,14 @@
+import { existsSync } from "node:fs";
 import { HarnessError } from "../errors.js";
-import type { Feature, FeatureState, Prisma, Repo, RunStatus, Session } from "../generated/prisma/client.js";
+import type { Feature, FeatureState, Prisma, Repo, RunStatus, Session, VerificationRun } from "../generated/prisma/client.js";
 import { assertEditable, assertMeaningfulVerification, assertNoDependencyCycle } from "../domain/rules.js";
-import type { WorktreeInfo } from "../git/inspect.js";
+import { currentBranch, detectMainBranch, diffStat, headOf, isAncestor, mergeBase, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
 import type { FeatureInput } from "../schemas/index.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { recordEvent } from "./events.js";
 import type { RepoService } from "./repos.js";
-import type { RunService } from "./runs.js";
+import { RunService, type RunView } from "./runs.js";
 
 export type FeatureView = Feature & {
   ready: boolean;
@@ -373,6 +374,135 @@ export class FeatureService {
     if (count === 0) return this.markMerged(repo, session, key);
     await this.transition(session, key, "passing", "merged");
     return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
+  }
+
+  async verify(
+    repo: Repo,
+    info: WorktreeInfo,
+    session: Session,
+    key: string,
+    waitSec = 120,
+  ): Promise<{ run: RunView; feature: Feature }> {
+    const f = await this.mustGet(repo.id, key);
+    if ((f.state !== "active" && f.state !== "passing") || f.claimWorktree !== info.worktreePath) {
+      const holder = f.claimWorktree;
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error:
+          holder !== null && holder !== info.worktreePath
+            ? `${key} is held by ${holder}, not by this worktree.`
+            : `${key} is ${f.state} and is not claimed by this worktree.`,
+        why: "Only the worktree that holds a task can verify it, so the result is for the code you are actually working on.",
+        fix:
+          holder !== null && holder !== info.worktreePath
+            ? `Run harness_verify_feature from ${holder}.`
+            : `Claim the task first (harness_claim_task ${key}), then verify it.`,
+      });
+    }
+    const runId = await this.runs.start({
+      kind: "feature",
+      repo,
+      sessionId: session.id,
+      worktreePath: info.worktreePath,
+      command: f.verification,
+      timeoutSec: RunService.timeoutFor(f),
+      exclusive: f.exclusive,
+      featureId: f.id,
+      onFinished: (run) => this.applyVerifyResult(f.id, run),
+    });
+    const run = await this.runs.wait(runId, waitSec);
+    return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }) };
+  }
+
+  /** Server-side promotion. Runs inside RunService's onFinished; never throws for expected conditions. */
+  async applyVerifyResult(featureId: string, run: VerificationRun): Promise<void> {
+    const { prisma } = this.deps;
+    const f = await prisma.feature.findUnique({ where: { id: featureId } });
+    if (!f) return;
+    const clean = run.status === "passed" && !run.dirty && run.cwd === f.claimWorktree;
+
+    if (f.state === "active" && clean) {
+      await this.recordPass(f, run);
+      const { count } = await prisma.feature.updateMany({
+        where: { id: f.id, state: "active" },
+        data: { state: "passing", passedRunId: run.id, stale: false, regressed: false },
+      });
+      if (count > 0 && run.sessionId) {
+        await recordEvent(prisma, run.sessionId, { kind: "state_change", name: `${f.key}: active→passing`, ok: true });
+      }
+      return;
+    }
+    if (f.state === "passing") {
+      if (run.status === "failed" || run.status === "timed_out") {
+        await prisma.feature.updateMany({ where: { id: f.id, state: "passing" }, data: { regressed: true } });
+      } else if (clean) {
+        // A clean re-pass supersedes the earlier one: it is the commit the pass now refers to.
+        await this.recordPass(f, run);
+        await prisma.feature.updateMany({
+          where: { id: f.id, state: "passing" },
+          data: { passedRunId: run.id, stale: false, regressed: false },
+        });
+      }
+    }
+  }
+
+  /** Stores the merge-base and diff stat against main on the run row; git failures leave them empty. */
+  private async recordPass(f: Feature, run: VerificationRun): Promise<void> {
+    const { prisma } = this.deps;
+    try {
+      const repo = await prisma.repo.findUniqueOrThrow({ where: { id: f.repoId } });
+      const main = await detectMainBranch(run.cwd, repo.mainBranch);
+      const base = await mergeBase(run.cwd, main, run.commitSha);
+      const stat = await diffStat(run.cwd, base, run.commitSha);
+      await prisma.verificationRun.update({ where: { id: run.id }, data: { mergeBase: base, diffStat: stat } });
+    } catch {
+      // Best effort: the promotion itself must not depend on the diff summary.
+    }
+  }
+
+  /** R12: detect vanished worktrees, merges and stale passes. */
+  async refreshGitState(repo: Repo, info: WorktreeInfo, sessionId?: string): Promise<void> {
+    const { prisma, now } = this.deps;
+    const main = await this.repos.mainBranch(repo, info);
+    const features = await prisma.feature.findMany({
+      where: { repoId: repo.id, state: { in: ["active", "blocked", "passing"] } },
+      include: { passedRun: { select: { commitSha: true } } },
+    });
+    const note = async (key: string, from: string, to: string) => {
+      if (sessionId) await recordEvent(prisma, sessionId, { kind: "state_change", name: `${key}: ${from}→${to}`, ok: true });
+    };
+    for (const f of features) {
+      try {
+        const wt = f.claimWorktree;
+        if (f.state === "active" || f.state === "blocked") {
+          if (wt !== null && !existsSync(wt)) {
+            const { count } = await prisma.feature.updateMany({
+              where: { id: f.id, state: f.state },
+              data: { state: "not_started", ...CLEAR_CLAIM },
+            });
+            if (count > 0) await note(f.key, f.state, "not_started");
+          }
+          continue;
+        }
+        const sha = f.passedRun?.commitSha;
+        if (!sha) continue;
+        if (await isAncestor(info.worktreePath, sha, main)) {
+          const { count } = await prisma.feature.updateMany({
+            where: { id: f.id, state: "passing" },
+            data: { state: "merged", mergedAt: now(), ...CLEAR_CLAIM, stale: false, regressed: false },
+          });
+          if (count > 0) await note(f.key, "passing", "merged");
+          continue;
+        }
+        if (wt === null || !existsSync(wt) || (await currentBranch(wt)) !== f.claimBranch) continue;
+        const stale = (await headOf(wt)) !== sha;
+        if (stale !== f.stale) {
+          await prisma.feature.updateMany({ where: { id: f.id, state: "passing" }, data: { stale } });
+        }
+      } catch {
+        // One feature's git trouble (e.g. a deleted branch) must not abort the refresh.
+      }
+    }
   }
 }
 
