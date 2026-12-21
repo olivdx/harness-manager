@@ -243,11 +243,11 @@ export class ReadService {
       }),
     ]);
     const lastEvents = sessions.length
-      ? await prisma.sessionEvent.findMany({
-          where: { sessionId: { in: sessions.map((s) => s.id) } },
-          orderBy: { at: "desc" },
-          distinct: ["sessionId"],
-        })
+      ? await prisma.$queryRaw<Array<{ sessionId: string; name: string; at: Date; ok: boolean }>>`
+          SELECT DISTINCT ON ("sessionId") "sessionId", "name", "at", "ok"
+          FROM "SessionEvent"
+          WHERE "sessionId" = ANY(${sessions.map((s) => s.id)})
+          ORDER BY "sessionId", "at" DESC, "id" DESC`
       : [];
     const lastBySession = new Map(lastEvents.map((e) => [e.sessionId, e]));
     const runKey = (rid: string, wt: string) => `${rid}\u0000${wt}`;
@@ -310,12 +310,13 @@ export class ReadService {
       orderBy: { key: "asc" },
     });
     if (rows.length === 0) return [];
-    const last = await prisma.verificationRun.findMany({
-      where: { featureId: { in: rows.map((r) => r.id) } },
-      orderBy: [{ queuedAt: "desc" }, { id: "desc" }],
-      distinct: ["featureId"],
-      select: { id: true, featureId: true, status: true, durationMs: true, finishedAt: true },
-    });
+    const last = await prisma.$queryRaw<
+      Array<{ id: string; featureId: string; status: RunStatus; durationMs: number | null; finishedAt: Date | null }>
+    >`
+      SELECT DISTINCT ON ("featureId") "id", "featureId", "status", "durationMs", "finishedAt"
+      FROM "VerificationRun"
+      WHERE "featureId" = ANY(${rows.map((r) => r.id)})
+      ORDER BY "featureId", "queuedAt" DESC, "id" DESC`;
     const lastBy = new Map(last.map((r) => [r.featureId, r]));
     return rows.map((f) => {
       const l = lastBy.get(f.id);

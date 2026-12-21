@@ -157,6 +157,29 @@ describe("live", () => {
   });
 });
 
+describe("live repo filter", () => {
+  it("live(repoId) excludes other repos; live() includes both", async () => {
+    const seed = async () => {
+      const repo = await newRepo();
+      const wt = `/wt/${repo.id}/a`;
+      const f = await feat(repo.id, "active", { claimWorktree: wt });
+      const s = await session(repo.id, wt);
+      const r = await run(repo.id, "running", { cwd: `/wt/${repo.id}/z`, startedAt: NOW });
+      return { repo, f, s, r };
+    };
+    const A = await seed();
+    const B = await seed();
+    const only = await svc.live(A.repo.id, NOW);
+    expect(only.agents.map((a) => a.sessionId)).toEqual([A.s.id]);
+    expect(only.agents.every((a) => a.repoId === A.repo.id && a.claim?.key !== B.f.key)).toBe(true);
+    expect(only.runs.map((r) => r.id)).toEqual([A.r.id]);
+    const all = await svc.live(undefined, NOW);
+    const ids = all.agents.map((a) => a.sessionId);
+    expect(ids).toEqual(expect.arrayContaining([A.s.id, B.s.id]));
+    expect(all.runs.map((r) => r.id)).toEqual(expect.arrayContaining([A.r.id, B.r.id]));
+  });
+});
+
 describe("runStats", () => {
   it("buckets finished runs by UTC day", async () => {
     const repo = await newRepo();
