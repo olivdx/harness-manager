@@ -497,14 +497,24 @@ Khi dev vẫn chạy được API/web trực tiếp trên host, nối vào Postg
 - `GET /health`
 - **Bỏ:** `POST /repos` (đăng ký chỉ qua `harness_init`, vì cần git), `POST /repos/:id/resync`.
 
-**Web** (giữ phong cách `Card` hiện tại), làm mới mỗi 3 giây trên các màn hình trực tiếp:
-- **Tổng quan:** mỗi repo một thẻ: số agent đang chạy, số lệnh đang chạy, số task sẵn sàng merge, số session chưa sạch.
-- **Trực tiếp (theo repo):** mỗi worktree một dòng: nhánh, task đang giữ, trạng thái (đang làm / đang chạy lệnh / im lặng / mồ côi), event gần nhất, thời gian.
-- **Bảng task:** cột theo trạng thái (gồm `merged`); thẻ task hiện ai đang giữ, lần chạy gần nhất, link output, các cờ.
-- **Sẵn sàng merge:** nhánh, commit, `diffStat`, link output verify; đây là danh sách người dùng dùng để review và merge tay.
-- **Sessions:** trạng thái, dòng thời gian event, báo cáo bàn giao, lý do `force`.
-- **Docs:** spec, plan, tài liệu chủ đề, ghi chú.
-- Bỏ link trace Langfuse.
+**Web** — [NGƯỜI DÙNG] **đổi toàn bộ giao diện sang style ảnh mẫu người dùng gửi ngày 2026-12-21** ([assets/2026-12-21-dashboard-style-reference.png](assets/2026-12-21-dashboard-style-reference.png)): dashboard tối, 3 cột. Chỉ lấy style và bố cục; không lấy tên, logo hay nội dung của sản phẩm trong ảnh. Font và bố cục phải giống ảnh mẫu. Bỏ hẳn style "vườn" hiện tại (`PaperGrain`, `VineDivider`, bảng màu forest/sage/terracotta).
+
+*Style:*
+- Nền gần đen, panel sáng hơn một chút, viền mảnh, bo góc khoảng 12px; chữ trắng, chữ phụ xám; màu nhấn xanh dương; pill trạng thái có chấm màu (xanh lá = đang chạy, xanh dương = đang làm…).
+- Font: **Inter** cho giao diện; **Geist Mono** cho nhãn viết hoa giãn chữ (nhóm menu, tiêu đề cột bảng, nhãn trục biểu đồ) và cho lệnh, nhánh, mã commit.
+- Icon nét mảnh (`lucide-react`, đã có sẵn).
+
+*Bố cục 3 cột* (mọi trang dùng chung khung này):
+- **Cột trái (sidebar):** tên "Harness" + bộ chọn repo (có mũi tên); menu nhóm theo nhãn mono viết hoa: Overview, Live / REPO: Tasks, Ready to merge, Sessions / KNOWLEDGE: Docs, Decisions, Agents; dưới cùng: Config, Help; thẻ cuối sidebar hiện repo đang chọn và pill trạng thái `ready`/`initializing`.
+- **Thanh trên:** breadcrumb (Repos • tên repo), ô tìm kiếm có phím tắt ⌘K (lọc task theo key/mô tả), chấm báo "Live · 3s".
+- **Cột giữa** (trang tổng quan của một repo): tiêu đề = tên repo + pill trạng thái, dòng mô tả bên dưới, nút "Config" ở góc phải; **2 thẻ số liệu** ("Tasks done" = passing + merged trên tổng; "Agents live" kèm số lệnh đang chạy); **biểu đồ dạng lưới chấm** "Verification runs" theo ngày, hai dãy Passed (xanh) / Failed (xám), có nút bật tắt từng dãy và chọn khoảng 14/30 ngày; **bảng "Tasks"**: cột TASK (icon theo trạng thái, key, mô tả), pill trạng thái, BRANCH (mono), LAST RUN, DIFF (+thêm / −xóa), nút lọc "Ready to merge" / "All" ở đầu bảng.
+- **Cột phải — panel "Live"** [ĐỀ XUẤT, chờ người dùng xác nhận]: ảnh mẫu là khung chat với AI, nhưng dashboard chỉ đọc nên không có chat. Thay bằng: danh sách agent đang chạy (worktree, nhánh, task đang giữ, pill Working / Running check / Quiet / Orphaned, event gần nhất kèm thời gian) và các lệnh đang chạy kèm thời gian đã chạy. Khi không có agent nào: icon ở giữa, dòng "No agents running", và các chip tên prompt (`harness-dispatch`, `harness-worker`, `harness-start`) bấm vào thì copy.
+
+*Các trang:* `/` tổng quan mọi repo (2 thẻ số liệu + bảng repo: trạng thái, task xong/tổng, agent, sẵn sàng merge, hoạt động gần nhất) · `/live` · `/repos/[id]` (như trên) · `/repos/[id]/tasks` (bảng cột theo trạng thái, gồm `merged`) · `/repos/[id]/merge` (nhánh, commit, `diffStat`, link output verify) · `/repos/[id]/sessions` và `/sessions/[id]` (dòng thời gian event, báo cáo bàn giao, lý do `force`) · `/runs/[id]` (lệnh, trạng thái, output) · `/repos/[id]/docs` và `/repos/[id]/docs/[slug]` · `/repos/[id]/decisions` · `/repos/[id]/agents` · `/repos/[id]/config`.
+
+*Làm mới:* các trang tự làm mới mỗi 3 giây (`router.refresh()`). Bỏ link trace Langfuse.
+
+API bổ sung cho giao diện này: `GET /repos/:id/stats/runs?days=14|30` → `[{ date, passed, failed }]`; `GET /repos` kèm số đếm cho bảng repo.
 
 ## 16. Thay đổi so với code hiện tại
 
