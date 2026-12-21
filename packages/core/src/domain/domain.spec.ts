@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import type { Feature } from "../generated/prisma/client.js";
+import { HarnessError } from "../errors.js";
+import { assertEditable, assertMeaningfulVerification, assertNoDependencyCycle } from "./rules.js";
+import {
+  DEFAULT_DEBUG_PATTERNS,
+  DEFAULT_TRACE_COMMIT_PATTERNS,
+  DEFAULT_TRACE_FILE_GLOBS,
+  findDebugLines,
+  findTraceCommits,
+  findTraceFiles,
+} from "./scan.js";
+import { OPERATING_RULES } from "./operating-rules.js";
+import { DEFAULT_AGENTS } from "./default-agents.js";
+
+function codeOf(fn: () => void): string | undefined {
+  try {
+    fn();
+  } catch (e) {
+    return e instanceof HarnessError ? e.code : "OTHER";
+  }
+  return undefined;
+}
+
+describe("assertMeaningfulVerification", () => {
+  it.each(["", "   ", "true", ":", "exit 0", " EXIT 0 ", "echo ok", "printf x", "Write-Host hi", "Write-Output hi"])(
+    "rejects %j",
+    (c) => expect(codeOf(() => assertMeaningfulVerification(c))).toBe("TRIVIAL_VERIFICATION"),
+  );
+  it.each(["pnpm test", "node check.js", "echo x | grep x", "echo a && pnpm test"])("accepts %j", (c) =>
+    expect(codeOf(() => assertMeaningfulVerification(c))).toBeUndefined(),
+  );
+});
+
+describe("assertEditable", () => {
+  const f = (state: string, verification = "pnpm test") => ({ state, verification }) as unknown as Feature;
+  it("allows not_started / blocked", () => {
+    expect(codeOf(() => assertEditable(f("not_started"), "other"))).toBeUndefined();
+    expect(codeOf(() => assertEditable(f("blocked"), "other"))).toBeUndefined();
+  });
+  it("active: VERIFICATION_LOCKED when command changes, else INVALID_STATE", () => {
+    expect(codeOf(() => assertEditable(f("active"), "other"))).toBe("VERIFICATION_LOCKED");
+    expect(codeOf(() => assertEditable(f("active"), "pnpm test"))).toBe("INVALID_STATE");
+  });
+});
+
+describe("assertNoDependencyCycle", () => {
+  const all = [
+    { key: "F01", dependsOn: [] as string[] },
+    { key: "F02", dependsOn: ["F01"] },
+  ];
+  it("detects a cycle with its path", () => {
+    try {
+      assertNoDependencyCycle(all, "F01", ["F02"]);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as HarnessError).code).toBe("VALIDATION");
+      expect((e as HarnessError).message).toContain("F01 → F02 → F01");
+    }
+  });
+  it("detects self dependency", () => {
+    expect(codeOf(() => assertNoDependencyCycle(all, "F01", ["F01"]))).toBe("VALIDATION");
+  });
+  it("accepts valid graphs and unknown keys", () => {
+    expect(codeOf(() => assertNoDependencyCycle(all, "F03", ["F02", "F99"]))).toBeUndefined();
+  });
+});
+
+describe("findDebugLines", () => {
+  const lines = [
+    { file: "a.ts", text: "console.log(1)" },
+    { file: "a.md", text: "console.log(1)" },
+    { file: "a.py", text: "  print(1)" },
+    { file: "a.ts", text: "print(1)" },
+    { file: "b.md", text: "TODO: x" },
+  ];
+  const hits = findDebugLines(lines, DEFAULT_DEBUG_PATTERNS);
+  it("respects extensions", () => {
+    expect(hits.filter((h) => h.text.startsWith("console.log")).map((h) => h.file)).toEqual(["a.ts"]);
+    expect(hits.filter((h) => h.text.includes("print(")).map((h) => h.file)).toEqual(["a.py"]);
+    expect(hits.some((h) => h.file === "b.md")).toBe(true);
+  });
+});
+
+describe("findTraceFiles", () => {
+  it("matches globs", () => {
+    expect(
+      findTraceFiles(["src/AGENTS.md", ".claude/settings.local.json", "README.md", "AGENTS.md"], DEFAULT_TRACE_FILE_GLOBS),
+    ).toEqual(["src/AGENTS.md", ".claude/settings.local.json", "AGENTS.md"]);
+  });
+});
+
+describe("findTraceCommits", () => {
+  it("flags AI attribution only", () => {
+    const r = findTraceCommits(
+      [
+        { sha: "1", message: "x\n\nCo-Authored-By: Claude <x>" },
+        { sha: "2", message: "y\n\nCo-authored-by: Cursor <y>" },
+        { sha: "3", message: "z\n\nCo-authored-by: Jane <z>" },
+        { sha: "4", message: "w\n\nGenerated with [Claude Code](u)" },
+      ],
+      DEFAULT_TRACE_COMMIT_PATTERNS,
+    );
+    expect(r.map((x) => x.sha)).toEqual(["1", "2", "4"]);
+    expect(r[0]!.line).toBe("Co-Authored-By: Claude <x>");
+  });
+});
+
+describe("OPERATING_RULES", () => {
+  it.each([
+    "harness_get_context", "repoRoot", "harness_claim_task", "harness_verify_feature", "harness_run_checks",
+    "harness_handoff", "force", "pauseNote", "harness_save_doc", "harness_init", "AGENTS.md", "Co-authored-by",
+  ])("mentions %s", (t) => expect(OPERATING_RULES).toContain(t));
+});
+
+describe("DEFAULT_AGENTS", () => {
+  it("has the four keys and no stale references", () => {
+    expect(DEFAULT_AGENTS.map((a) => a.key)).toEqual(["planner", "coder", "reviewer", "architect"]);
+    for (const a of DEFAULT_AGENTS) {
+      expect(a.instructions).not.toContain("docs/superpowers");
+      expect(a.instructions).not.toContain("set_feature_passing");
+      expect(a.instructions).not.toContain("update_progress");
+      expect(a.tools).toBeDefined();
+    }
+  });
+});
