@@ -13,6 +13,7 @@ packages it owns.
 | 02 | [Core domain](2026-12-21-central-harness-02-core-domain.md) | git inspection, rules, repos/sessions/knowledge, runner + cross-process queue, runs, features + claims, readiness/handoff checks, context, `createHarness` | 01 |
 | 03 | [MCP server](2026-12-21-central-harness-03-mcp.md) | stdio server: tools, instructions, prompts, sessions per worktree, abandonment, E2E | 02 |
 | 04 | [API, web, Docker, docs](2026-12-21-central-harness-04-api-web-docker.md) | read model, REST API, live dashboard, final compose + Dockerfile + backup, README | 02 (03 for the docs task) |
+| 05 | [Host HTTP server](2026-12-21-central-harness-05-host-http-server.md) | one host process serving MCP (Streamable HTTP, `/mcp`) + API on 127.0.0.1:4000, Windows autostart, compose without `harness-api` (spec: [host HTTP server design](../specs/2026-12-21-harness-host-http-server-design.md)) | 04 |
 
 ## Broken window (expected)
 
