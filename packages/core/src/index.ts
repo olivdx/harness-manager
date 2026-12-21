@@ -20,6 +20,8 @@ export {
   type LiveAgent,
   type LiveRun,
   type LiveStatus,
+  type LiveView,
+  type SessionLiveStatus,
   type RepoDetail,
   type RepoNotesView,
   type RepoSummary,

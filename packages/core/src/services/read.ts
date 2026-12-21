@@ -13,7 +13,13 @@ import type {
 } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
 
-export type LiveStatus = "working" | "running_check" | "quiet";
+/** Live status of an open session. */
+export type SessionLiveStatus = "working" | "running_check" | "quiet";
+/**
+ * Live status of an agent row: an open session's status, or for an `active` claim with no open
+ * session `paused` (it was handed off with a pauseNote) or `orphaned` (no note: the agent died).
+ */
+export type LiveStatus = SessionLiveStatus | "paused" | "orphaned";
 
 const QUIET_AFTER_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
@@ -21,7 +27,7 @@ const FEATURE_STATES: FeatureState[] = ["not_started", "active", "blocked", "pas
 const FAILED_STATUSES: RunStatus[] = ["failed", "timed_out", "error"];
 
 /** An active run wins; else an event less than 5 minutes old means working; else quiet. */
-export function liveStatus(i: { lastEventAt: Date | null; hasActiveRun: boolean; now: Date }): LiveStatus {
+export function liveStatus(i: { lastEventAt: Date | null; hasActiveRun: boolean; now: Date }): SessionLiveStatus {
   if (i.hasActiveRun) return "running_check";
   if (i.lastEventAt && i.now.getTime() - i.lastEventAt.getTime() < QUIET_AFTER_MS) return "working";
   return "quiet";
@@ -68,10 +74,19 @@ export interface LiveAgent {
   repoName: string;
   worktreePath: string;
   branch: string | null;
-  status: LiveStatus | "orphaned";
+  status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
+  /** The claim's handoff note; set only on a `paused` row. */
+  pauseNote: string | null;
   lastEvent: { name: string; at: Date; ok: boolean } | null;
   startedAt: Date | null;
+}
+
+export interface LiveView {
+  agents: LiveAgent[];
+  runs: LiveRun[];
+  /** Tasks in `passing` (ready to merge): the total, and per repo id (repos with none are left out). */
+  readyToMerge: { total: number; byRepo: Record<string, number> };
 }
 
 export interface LiveRun {
@@ -150,6 +165,12 @@ function utcDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+function latest(dates: Array<Date | null | undefined>): Date | null {
+  let max: Date | null = null;
+  for (const d of dates) if (d && (!max || d.getTime() > max.getTime())) max = d;
+  return max;
+}
+
 /** Read-only projections for the dashboard/API. Never writes. */
 export class ReadService {
   constructor(private readonly deps: HarnessDeps) {}
@@ -157,17 +178,20 @@ export class ReadService {
   private async summaries(repoId?: string): Promise<Array<RepoSummary & { _row: unknown }>> {
     const { prisma } = this.deps;
     const where = repoId ? { repoId } : {};
-    const [repos, featureG, sessionG, runG, activity] = await Promise.all([
+    // Last activity = the latest Session.lastSeenAt (every tool call with an open session touches it)
+    // or VerificationRun.finishedAt (a verify finishing after the last tool call), taken from the
+    // aggregates below: no scan of the unbounded SessionEvent table.
+    const [repos, featureG, sessionG, runG] = await Promise.all([
       prisma.repo.findMany({ where: repoId ? { id: repoId } : {}, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
       prisma.feature.groupBy({ by: ["repoId", "state"], where, _count: { _all: true } }),
-      prisma.session.groupBy({ by: ["repoId", "status"], where, _count: { _all: true } }),
-      prisma.verificationRun.groupBy({ by: ["repoId", "status"], where, _count: { _all: true } }),
-      prisma.$queryRaw<Array<{ repoId: string; at: Date }>>`
-        SELECT s."repoId" AS "repoId", MAX(e."at") AS "at"
-        FROM "SessionEvent" e JOIN "Session" s ON s."id" = e."sessionId"
-        GROUP BY s."repoId"`,
+      prisma.session.groupBy({ by: ["repoId", "status"], where, _count: { _all: true }, _max: { lastSeenAt: true } }),
+      prisma.verificationRun.groupBy({
+        by: ["repoId", "status"],
+        where,
+        _count: { _all: true },
+        _max: { finishedAt: true },
+      }),
     ]);
-    const lastAt = new Map(activity.map((a) => [a.repoId, a.at]));
     return repos.map((r) => {
       const f = (state: FeatureState) =>
         featureG.find((g) => g.repoId === r.id && g.state === state)?._count._all ?? 0;
@@ -185,7 +209,10 @@ export class ReadService {
         runsActive: run("queued") + run("running"),
         readyToMerge: f("passing"),
         uncleanSessions: s("unclean"),
-        lastActivityAt: lastAt.get(r.id) ?? null,
+        lastActivityAt: latest([
+          ...sessionG.filter((g) => g.repoId === r.id).map((g) => g._max.lastSeenAt),
+          ...runG.filter((g) => g.repoId === r.id).map((g) => g._max.finishedAt),
+        ]),
         _row: r,
       };
     });
@@ -222,10 +249,15 @@ export class ReadService {
     };
   }
 
-  async live(repoId?: string, now: Date = this.deps.now()): Promise<{ agents: LiveAgent[]; runs: LiveRun[] }> {
+  /**
+   * Open sessions, plus `active` claims whose worktree has no open session (`paused` with a
+   * pauseNote, else `orphaned`). A `blocked` claim is a deliberate stop: it gets no row of its own
+   * (the task board shows it), but stays attached as the claim of a session open in its worktree.
+   */
+  async live(repoId?: string, now: Date = this.deps.now()): Promise<LiveView> {
     const { prisma } = this.deps;
     const repoWhere = repoId ? { repoId } : {};
-    const [sessions, wip, activeRuns] = await Promise.all([
+    const [sessions, wip, activeRuns, passingG] = await Promise.all([
       prisma.session.findMany({
         where: { ...repoWhere, status: "open" },
         include: { repo: { select: { name: true } } },
@@ -241,6 +273,7 @@ export class ReadService {
         include: { feature: { select: { key: true } } },
         orderBy: { queuedAt: "asc" },
       }),
+      prisma.feature.groupBy({ by: ["repoId"], where: { ...repoWhere, state: "passing" }, _count: { _all: true } }),
     ]);
     const lastEvents = sessions.length
       ? await prisma.$queryRaw<Array<{ sessionId: string; name: string; at: Date; ok: boolean }>>`
@@ -270,11 +303,13 @@ export class ReadService {
           now,
         }),
         claim: f ? { key: f.key, behavior: f.behavior, state: f.state } : null,
+        pauseNote: null,
         lastEvent: ev ? { name: ev.name, at: ev.at, ok: ev.ok } : null,
         startedAt: s.startedAt,
       };
     });
     for (const f of wip) {
+      if (f.state !== "active") continue;
       const wt = f.claimWorktree as string;
       if (openKeys.has(runKey(f.repoId, wt))) continue;
       agents.push({
@@ -283,8 +318,9 @@ export class ReadService {
         repoName: f.repo.name,
         worktreePath: wt,
         branch: f.claimBranch,
-        status: "orphaned",
+        status: f.pauseNote ? "paused" : "orphaned",
         claim: { key: f.key, behavior: f.behavior, state: f.state },
+        pauseNote: f.pauseNote || null,
         lastEvent: null,
         startedAt: null,
       });
@@ -299,14 +335,18 @@ export class ReadService {
       elapsedMs: Math.max(0, now.getTime() - (r.startedAt ?? r.queuedAt).getTime()),
       featureKey: r.feature?.key ?? null,
     }));
-    return { agents, runs };
+    const byRepo: Record<string, number> = {};
+    for (const g of passingG) byRepo[g.repoId] = g._count._all;
+    const total = Object.values(byRepo).reduce((n, c) => n + c, 0);
+    return { agents, runs, readyToMerge: { total, byRepo } };
   }
 
   async features(repoId: string): Promise<FeatureRow[]> {
     const { prisma } = this.deps;
     const rows = await prisma.feature.findMany({
       where: { repoId },
-      include: { passedRun: true },
+      // Only what FeatureRow.passedRun returns: never the run's stdout/stderr tails (up to 64 KB each).
+      include: { passedRun: { select: { id: true, commitSha: true, branch: true, diffStat: true } } },
       orderBy: { key: "asc" },
     });
     if (rows.length === 0) return [];

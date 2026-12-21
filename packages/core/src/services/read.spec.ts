@@ -78,7 +78,9 @@ describe("listRepos / repo", () => {
     await run(repo.id, "running");
     await run(repo.id, "queued");
     await run(repo.id, "passed");
-    const ev = await db.prisma.sessionEvent.create({ data: { sessionId: s.id, kind: "tool_call", name: "x", ok: true } });
+    const seen = new Date("2026-06-15T11:00:00.000Z");
+    await db.prisma.session.update({ where: { id: s.id }, data: { lastSeenAt: seen } });
+    await db.prisma.session.updateMany({ where: { repoId: repo.id, worktreePath: "/wt/old" }, data: { lastSeenAt: new Date("2026-06-01T00:00:00.000Z") } });
     await newRepo(); // an unrelated empty repo must not leak in
 
     const sum = (await svc.listRepos()).find((r) => r.id === repo.id)!;
@@ -90,7 +92,7 @@ describe("listRepos / repo", () => {
       readyToMerge: 1,
       uncleanSessions: 1,
     });
-    expect(sum.lastActivityAt?.getTime()).toBe(ev.at.getTime());
+    expect(sum.lastActivityAt?.toISOString()).toBe(seen.toISOString());
 
     const detail = (await svc.repo(repo.id))!;
     expect(detail.hardConstraints).toEqual(["no x"]);
@@ -114,7 +116,28 @@ describe("listRepos / repo", () => {
     expect(await svc.agents(repo.id)).toEqual([]);
     expect(await svc.notes(repo.id)).toMatchObject({ knownIssues: [], nextSteps: [] });
     expect((await svc.runStats(repo.id, 14, NOW)).every((d) => d.passed === 0 && d.failed === 0)).toBe(true);
-    expect(await svc.live(repo.id, NOW)).toEqual({ agents: [], runs: [] });
+    expect(await svc.live(repo.id, NOW)).toEqual({ agents: [], runs: [], readyToMerge: { total: 0, byRepo: {} } });
+  });
+
+  it("lastActivityAt is the latest session lastSeenAt or run finish of that repo only, without reading events", async () => {
+    const a = await newRepo();
+    const b = await newRepo();
+    const at = (iso: string) => new Date(`2026-06-15T${iso}:00.000Z`);
+    const old = await session(a.id, `/wt/${a.id}/1`, { status: "clean", lastSeenAt: at("09:00") });
+    await session(a.id, `/wt/${a.id}/2`, { lastSeenAt: at("10:00") });
+    await session(b.id, `/wt/${b.id}/1`, { lastSeenAt: at("11:30") }); // later, but another repo
+    // An event row alone no longer counts: activity comes from the Session row the tool call touched.
+    await db.prisma.sessionEvent.create({ data: { sessionId: old.id, kind: "tool_call", name: "x", ok: true, at: at("23:00") } });
+
+    const pick = async (id: string) => (await svc.listRepos()).find((r) => r.id === id)!.lastActivityAt?.toISOString();
+    expect((await svc.repo(a.id))!.lastActivityAt?.toISOString()).toBe(at("10:00").toISOString());
+    expect(await pick(a.id)).toBe(at("10:00").toISOString());
+    expect((await svc.repo(b.id))!.lastActivityAt?.toISOString()).toBe(at("11:30").toISOString());
+
+    // A run that finished after the last tool call (async verify) moves it forward.
+    await run(a.id, "passed", { finishedAt: at("10:45") });
+    expect((await svc.repo(a.id))!.lastActivityAt?.toISOString()).toBe(at("10:45").toISOString());
+    expect(await pick(a.id)).toBe(at("10:45").toISOString());
   });
 });
 
@@ -123,7 +146,7 @@ describe("live", () => {
     const repo = await newRepo();
     const wa = `/wt/${repo.id}/a`, wo = `/wt/${repo.id}/o`, wz = `/wt/${repo.id}/z`;
     const f1 = await feat(repo.id, "active", { claimWorktree: wa, claimBranch: "feat/a" });
-    await feat(repo.id, "blocked", { claimWorktree: wo, claimBranch: "feat/o" });
+    await feat(repo.id, "active", { claimWorktree: wo, claimBranch: "feat/o" });
     const s = await session(repo.id, wa);
     await db.prisma.sessionEvent.create({
       data: { sessionId: s.id, kind: "tool_call", name: "harness_x", ok: false, at: new Date(NOW.getTime() - 60_000) },
@@ -141,8 +164,9 @@ describe("live", () => {
     expect(open.status).toBe("working");
     expect(open.claim).toMatchObject({ key: f1.key, state: "active" });
     expect(open.lastEvent).toMatchObject({ name: "harness_x", ok: false });
+    expect(open.pauseNote).toBeNull();
     const orphan = agents.find((a) => a.status === "orphaned")!;
-    expect(orphan).toMatchObject({ sessionId: null, startedAt: null, lastEvent: null, worktreePath: wo });
+    expect(orphan).toMatchObject({ sessionId: null, startedAt: null, lastEvent: null, worktreePath: wo, pauseNote: null });
     expect(agents).toHaveLength(2);
     expect(runs.map((r) => [r.status, r.elapsedMs]).sort()).toEqual([
       ["queued", 10_000],
@@ -154,6 +178,52 @@ describe("live", () => {
     await run(repo.id, "running", { cwd: wa });
     const again = await svc.live(repo.id, NOW);
     expect(again.agents.find((a) => a.sessionId === s.id)!.status).toBe("running_check");
+  });
+
+  it("without an open session: a blocked claim is left out, a paused one shows its note, a crashed one is orphaned", async () => {
+    const repo = await newRepo();
+    const wt = (n: string) => `/wt/${repo.id}/${n}`;
+    const blocked = await feat(repo.id, "blocked", { claimWorktree: wt("b"), claimBranch: "feat/b", blockedReason: "needs a key" });
+    const paused = await feat(repo.id, "active", { claimWorktree: wt("p"), claimBranch: "feat/p", pauseNote: "tests half written" });
+    const crashed = await feat(repo.id, "active", { claimWorktree: wt("c"), claimBranch: "feat/c" });
+
+    const { agents } = await svc.live(repo.id, NOW);
+    expect(agents.find((a) => a.claim?.key === blocked.key)).toBeUndefined();
+    expect(agents.find((a) => a.claim?.key === paused.key)).toMatchObject({
+      sessionId: null,
+      status: "paused",
+      pauseNote: "tests half written",
+      worktreePath: wt("p"),
+      branch: "feat/p",
+    });
+    expect(agents.find((a) => a.claim?.key === crashed.key)).toMatchObject({
+      sessionId: null,
+      status: "orphaned",
+      pauseNote: null,
+      worktreePath: wt("c"),
+    });
+    expect(agents).toHaveLength(2);
+
+    // A blocked claim still shows as the claim of a session open in its worktree.
+    const s = await session(repo.id, wt("b"));
+    const withSession = await svc.live(repo.id, NOW);
+    expect(withSession.agents.find((a) => a.sessionId === s.id)!.claim).toMatchObject({ key: blocked.key, state: "blocked" });
+  });
+
+  it("counts the tasks ready to merge, in total and per repo", async () => {
+    const a = await newRepo();
+    const b = await newRepo();
+    await feat(a.id, "passing");
+    await feat(a.id, "passing");
+    await feat(a.id, "merged");
+    await feat(a.id, "active");
+    await feat(b.id, "passing");
+
+    expect((await svc.live(a.id, NOW)).readyToMerge).toEqual({ total: 2, byRepo: { [a.id]: 2 } });
+    const all = (await svc.live(undefined, NOW)).readyToMerge;
+    expect(all.byRepo[a.id]).toBe(2);
+    expect(all.byRepo[b.id]).toBe(1);
+    expect(all.total).toBe(Object.values(all.byRepo).reduce((n, c) => n + c, 0));
   });
 });
 
@@ -234,5 +304,31 @@ describe("features / timeline / session / run", () => {
     expect(detail.events.map((e) => e.name)[0]).toBe("b");
     expect(detail.events.map((e) => e.at.getTime())).toEqual([...detail.events.map((e) => e.at.getTime())].sort((a, b) => a - b));
     expect((await svc.run(passed.id))!.featureKey).toBe(f.key);
+  });
+
+  it("loads the passed run without its output tails", async () => {
+    const repo = await newRepo();
+    const passed = await run(repo.id, "passed", { stdoutTail: "o".repeat(5000), stderrTail: "e".repeat(5000) });
+    await feat(repo.id, "passing", { passedRunId: passed.id });
+    // Capture what the feature query really pulls from Postgres, before the read model shapes it.
+    let loaded: Array<Record<string, unknown>> = [];
+    const spy = db.prisma.$extends({
+      query: {
+        feature: {
+          async findMany({ args, query }) {
+            const rows = await query(args);
+            loaded = rows as unknown as Array<Record<string, unknown>>;
+            return rows;
+          },
+        },
+      },
+    });
+    const rows = await new ReadService({ ...deps(), prisma: spy as unknown as HarnessDeps["prisma"] }).features(repo.id);
+    expect(rows[0]!.passedRun).toEqual({ id: passed.id, commitSha: "abc", branch: "b", diffStat: null });
+    expect(loaded).toHaveLength(1);
+    const pr = loaded[0]!.passedRun as Record<string, unknown>;
+    expect(pr.id).toBe(passed.id);
+    expect(pr).not.toHaveProperty("stdoutTail");
+    expect(pr).not.toHaveProperty("stderrTail");
   });
 });

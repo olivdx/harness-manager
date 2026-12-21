@@ -118,7 +118,7 @@ describe("repo routes", () => {
     expect((await get(`/repos/${emptyRepoId}/agents`)).body).toEqual([]);
     expect((await get(`/repos/${emptyRepoId}/docs`)).body).toEqual([]);
     expect((await get(`/repos/${emptyRepoId}/notes`)).body).toMatchObject({ knownIssues: [], nextSteps: [], updatedAt: null });
-    expect((await get(`/repos/${emptyRepoId}/live`)).body).toEqual({ agents: [], runs: [] });
+    expect((await get(`/repos/${emptyRepoId}/live`)).body).toEqual({ agents: [], runs: [], readyToMerge: { total: 0, byRepo: {} } });
   });
   it("/repos/:id/features, sessions list seeded data", async () => {
     expect((await get(`/repos/${repoId}/features`)).body[0]).toMatchObject({ key: "F01", state: "active" });
