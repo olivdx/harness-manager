@@ -24,6 +24,11 @@ function TaskCard({ row, now }: { row: FeatureRow; now: number }) {
         <span className="mr-auto text-[13px] font-medium text-fg">{row.key}</span>
         {row.stale ? <span className="text-[11px] font-medium text-amber">Stale</span> : null}
         {row.regressed ? <span className="text-[11px] font-medium text-red">Regressed</span> : null}
+        {row.verificationEdited ? (
+          <span className="text-[11px] font-medium text-amber" title={row.verification}>
+            Edited
+          </span>
+        ) : null}
       </div>
       <p className="line-clamp-3 text-[12.5px] leading-5 text-fg/80" title={row.behavior}>
         {row.behavior}

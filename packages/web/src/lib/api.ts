@@ -19,7 +19,8 @@ export type RunKind = "feature" | "check" | "setup";
 export type RunStatus = "queued" | "running" | "passed" | "failed" | "timed_out" | "error";
 export type EventKind = "tool_call" | "state_change" | "run";
 export type DocKind = "spec" | "plan" | "topic" | "note";
-export type LiveStatus = "working" | "running_check" | "quiet" | "orphaned";
+/** An open session's status; a claim with no open session is `paused` (handed off with a note) or `orphaned`. */
+export type LiveStatus = "working" | "running_check" | "quiet" | "paused" | "orphaned";
 
 export interface CheckCommand {
   name: string;
@@ -64,6 +65,8 @@ export interface LiveAgent {
   branch: string | null;
   status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
+  /** The claim's handoff note; set only on a `paused` row. */
+  pauseNote: string | null;
   lastEvent: { name: string; at: IsoDate; ok: boolean } | null;
   startedAt: IsoDate | null;
 }
@@ -82,6 +85,8 @@ export interface LiveRun {
 export interface LiveData {
   agents: LiveAgent[];
   runs: LiveRun[];
+  /** Tasks ready to merge (`passing`): the total, and per repo id (repos with none are left out). */
+  readyToMerge: { total: number; byRepo: Record<string, number> };
 }
 
 export interface DiffStat {
@@ -242,7 +247,10 @@ export interface TimelineEntry {
   runId?: string;
 }
 
-/** The API could not be reached at all (refused, DNS, reset…). */
+/** How long one API call may take, body included, before it counts as unreachable. */
+export const API_TIMEOUT_MS = 10_000;
+
+/** The API could not be reached at all (refused, DNS, reset, no answer within API_TIMEOUT_MS…). */
 export class ApiUnreachableError extends Error {
   readonly url: string;
   constructor(url: string, options?: { cause?: unknown }) {
@@ -277,14 +285,22 @@ async function errorMessage(res: Response): Promise<string> {
 
 export async function get<T>(path: string): Promise<T> {
   const url = `${apiBase()}${path}`;
+  // A hung API must not hang the page: after the timeout the page shows the inline ApiNotice.
+  const signal = AbortSignal.timeout(API_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(url, { cache: "no-store" });
+    res = await fetch(url, { cache: "no-store", signal });
   } catch (cause) {
     throw new ApiUnreachableError(url, { cause });
   }
   if (!res.ok) throw new ApiError(res.status, url, await errorMessage(res));
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch (cause) {
+    // The timeout also covers the body: a stalled body is "unreachable", not a crash.
+    if (signal.aborted) throw new ApiUnreachableError(url, { cause });
+    throw cause;
+  }
 }
 
 /** Like `get`, but a 404 means "no such item" and yields null. */

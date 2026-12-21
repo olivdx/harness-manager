@@ -67,6 +67,10 @@ function agentColumns(now: number): Array<Column<LiveAgent>> {
           <span className="text-[12px] text-muted">
             <span className="font-mono text-fg/80">{a.lastEvent.name}</span> · {relativeTime(a.lastEvent.at, now)}
           </span>
+        ) : a.status === "paused" && a.pauseNote ? (
+          <span className="inline-block max-w-64 truncate align-middle text-[12px] text-muted" title={a.pauseNote}>
+            {a.pauseNote}
+          </span>
         ) : (
           muted("—")
         ),
@@ -119,7 +123,10 @@ function Section({ title, count, children }: { title: string; count: number; chi
   );
 }
 
-/** Everything running now, across every repo: agents (open sessions and claims) and queued or running checks. */
+/**
+ * Everything running now, across every repo: agents (open sessions, plus active claims whose
+ * session is gone: Paused with its note, or Orphaned) and queued or running checks.
+ */
 export default async function LivePage() {
   const loaded = await load(Promise.all([live(), listRepos()]), { notFoundOn404: false });
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
@@ -131,7 +138,7 @@ export default async function LivePage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="Live"
-        description="Agents with an open session or a claimed task, and the checks queued or running, in every repository."
+        description="Agents with an open session or an active claimed task, and the checks queued or running, in every repository."
       />
       <Section title="Agents" count={agents.length}>
         <DataTable

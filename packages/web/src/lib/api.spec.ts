@@ -1,8 +1,33 @@
 // @vitest-environment node
-import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, type Server, type Socket } from "node:net";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 type ApiModule = typeof import("./api");
+
+/** Every request is uncached and carries the timeout signal. */
+const NO_STORE = expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) });
+
+/** Starts `srv` on a free localhost port; `stop` destroys open sockets and closes it. */
+async function serve(srv: Server): Promise<{ base: string; stop: () => Promise<void> }> {
+  const sockets = new Set<Socket>();
+  srv.on("connection", (s: Socket) => sockets.add(s));
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address() as { port: number };
+  return {
+    base: `http://127.0.0.1:${port}`,
+    stop: async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    },
+  };
+}
+
+/** Makes the client's 10 s timeout fire after `ms` instead, and returns the spy. */
+function shortenTimeout(ms: number) {
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  return vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(ms));
+}
 
 /** Imports a fresh copy of the client so it reads HARNESS_API_BASE at load time. */
 async function loadApi(base?: string): Promise<ApiModule> {
@@ -42,7 +67,7 @@ describe("api client", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.stubEnv("HARNESS_API_BASE", "http://second.test");
     await api.listRepos();
-    expect(fetchMock).toHaveBeenCalledWith("http://second.test/repos", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("http://second.test/repos", NO_STORE);
   });
 
   it("get against a closed port throws ApiUnreachableError carrying the URL", async () => {
@@ -54,12 +79,42 @@ describe("api client", () => {
     expect((err as Error).message).toBe(`API unreachable at ${base}/repos`);
   });
 
+  it("an API that accepts the connection but never answers times out after 10 s as ApiUnreachableError", async () => {
+    const { base, stop } = await serve(createServer(() => {})); // accepts, never writes
+    try {
+      const timeout = shortenTimeout(50);
+      const api = await loadApi(base);
+      const err = await api.get("/repos").catch((e: unknown) => e);
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      expect(err).toBeInstanceOf(api.ApiUnreachableError);
+      expect((err as InstanceType<ApiModule["ApiUnreachableError"]>).url).toBe(`${base}/repos`);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("a body that stalls past the timeout is ApiUnreachableError too, not a raw abort", async () => {
+    const stall = createHttpServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write("[{"); // headers and half a body, then nothing
+    });
+    const { base, stop } = await serve(stall);
+    try {
+      shortenTimeout(100);
+      const api = await loadApi(base);
+      const err = await api.get("/repos").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(api.ApiUnreachableError);
+    } finally {
+      await stop();
+    }
+  });
+
   it("requests with cache: no-store and returns the parsed body", async () => {
     const api = await loadApi("http://api.test");
     const fetchMock = vi.fn(async () => json([{ id: "r1", name: "demo" }]));
     vi.stubGlobal("fetch", fetchMock);
     const repos = await api.listRepos();
-    expect(fetchMock).toHaveBeenCalledWith("http://api.test/repos", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("http://api.test/repos", NO_STORE);
     expect(repos[0]?.name).toBe("demo");
   });
 
@@ -109,7 +164,7 @@ describe("api client", () => {
     const fetchMock = vi.fn(async () => json({}));
     vi.stubGlobal("fetch", fetchMock);
     await call(api);
-    expect(fetchMock).toHaveBeenCalledWith(`http://api.test${path}`, { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith(`http://api.test${path}`, NO_STORE);
   });
 });
 

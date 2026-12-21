@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Circle, CircleCheck, CircleDot, CircleSlash, GitMerge, type LucideIcon } from "lucide-react";
 import type { FeatureRow, FeatureState } from "@/lib/api";
-import { cn } from "@/lib/cn";
 import { diffText, duration, relativeTime } from "@/lib/format";
 import { pillFor } from "@/lib/pill";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Flag } from "@/components/ui/Flag";
 import { StatusPill } from "@/components/ui/StatusPill";
 
 export type TaskFilter = "all" | "merge";
@@ -24,21 +23,6 @@ const STATE_ICON: Record<FeatureState, LucideIcon> = {
 };
 
 const muted = (text: string) => <span className="text-muted">{text}</span>;
-
-/** A small flag beside the state pill, in the same dotted-chip style. */
-function Flag({ tone, children }: { tone: "amber" | "red"; children: ReactNode }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-bg/60 px-2 py-0.5 text-[11px] font-medium leading-4",
-        tone === "amber" ? "text-amber" : "text-red",
-      )}
-    >
-      <span aria-hidden className="size-1.5 rounded-full bg-current" />
-      {children}
-    </span>
-  );
-}
 
 function lastRunText(run: NonNullable<FeatureRow["lastRun"]>, now: number): string {
   if (run.status === "queued" || run.status === "running") return pillFor("run", run.status).label;
@@ -77,6 +61,11 @@ function columns(now: number): Array<Column<FeatureRow>> {
           <StatusPill kind="feature" value={r.state} />
           {r.stale ? <Flag tone="amber">Stale</Flag> : null}
           {r.regressed ? <Flag tone="red">Regressed</Flag> : null}
+          {r.verificationEdited ? (
+            <Flag tone="amber" title={r.verification}>
+              Edited
+            </Flag>
+          ) : null}
         </span>
       ),
     },
@@ -119,7 +108,8 @@ function columns(now: number): Array<Column<FeatureRow>> {
 }
 
 /**
- * The repo's tasks: TASK, state pill (+ stale / regressed flags), BRANCH, LAST RUN, DIFF.
+ * The repo's tasks: TASK, state pill (+ stale / regressed flags, and an "Edited" flag titled with
+ * the current command when an agent changed the verification command), BRANCH, LAST RUN, DIFF.
  * `q` keeps rows whose key or behavior contains it (any case); `filter: "merge"` keeps passing
  * tasks. The header's All / Ready to merge buttons set `?filter=` and keep the other params.
  * `now` (ms) dates the relative times; pass the server's clock so hydration renders the same text.

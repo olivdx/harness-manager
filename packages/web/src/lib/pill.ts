@@ -17,6 +17,7 @@ const PILLS: Record<PillKind, Record<string, Pill>> = {
     working: { label: "Working", tone: "blue" },
     running_check: { label: "Running", tone: "green" },
     quiet: { label: "Quiet", tone: "gray" },
+    paused: { label: "Paused", tone: "gray" },
     orphaned: { label: "Orphaned", tone: "amber" },
   },
   session: {

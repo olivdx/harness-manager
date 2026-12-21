@@ -11,6 +11,7 @@ const cases: Array<[PillKind, string, string, PillTone]> = [
   ["live", "running_check", "Running", "green"],
   ["live", "quiet", "Quiet", "gray"],
   ["live", "orphaned", "Orphaned", "amber"],
+  ["live", "paused", "Paused", "gray"],
   ["session", "open", "Open", "blue"],
   ["session", "clean", "Clean", "green"],
   ["session", "unclean", "Unclean", "amber"],

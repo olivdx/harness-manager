@@ -57,6 +57,10 @@ function AgentRow({ agent }: { agent: LiveAgent }) {
             <span aria-hidden>·</span>
             <span className="shrink-0">{relativeTime(lastEvent.at)}</span>
           </>
+        ) : agent.status === "paused" && agent.pauseNote ? (
+          <span className="truncate" title={agent.pauseNote}>
+            {agent.pauseNote}
+          </span>
         ) : agent.status === "orphaned" ? (
           "Claimed, but no session is open"
         ) : (
@@ -87,9 +91,9 @@ function RunRow({ run }: { run: LiveRun }) {
 }
 
 /**
- * The shell's right column: agents with an open session or a claim (worktree folder, branch,
- * claimed task, live pill, last event) and the checks queued or running. With no agents it
- * offers the harness prompts as copy chips.
+ * The shell's right column: agents with an open session or an active claim (worktree folder,
+ * branch, claimed task, live pill, last event — or the pause note of a paused claim) and the
+ * checks queued or running. With no agents it offers the harness prompts as copy chips.
  */
 export function LivePanel({ data }: { data: LiveData }) {
   const { agents, runs } = data;

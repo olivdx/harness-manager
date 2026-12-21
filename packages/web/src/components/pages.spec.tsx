@@ -71,6 +71,22 @@ describe("TaskBoard", () => {
     expect(within(column("Active")).queryByText("F01")).toBeNull();
   });
 
+  it("flags an edited verification command on the card, with the command as its title", () => {
+    render(
+      <TaskBoard
+        rows={[
+          feature({ key: "F06", behavior: "Edited check", state: "active", verificationEdited: true, verification: "pnpm test -- --bail" }),
+          feature({ key: "F07", behavior: "Untouched check", state: "active" }),
+        ]}
+      />,
+    );
+    const card = (key: string) => screen.getByText(key).closest("li") as HTMLElement;
+    const flag = within(card("F06")).getByText("Edited");
+    expect(flag).toHaveClass("text-amber");
+    expect(flag).toHaveAttribute("title", "pnpm test -- --bail");
+    expect(within(card("F07")).queryByText("Edited")).toBeNull();
+  });
+
   it("with q keeps only tasks whose key or behavior matches", () => {
     render(<TaskBoard rows={FEATURES} q="login" />);
     expect(screen.getByText("F01")).toBeInTheDocument();
@@ -97,6 +113,17 @@ describe("ReadyToMergeTable", () => {
     expect(screen.getByRole("cell", { name: "+12 −3" })).toBeInTheDocument();
     expect(screen.getByText("feat/login")).toHaveClass("font-mono");
     expect(screen.getByRole("link", { name: /output/i })).toHaveAttribute("href", "/runs/run-1");
+  });
+
+  it("flags a task whose verification command was edited, with the command as its title", () => {
+    const edited = { ...PASSING, verificationEdited: true, verification: "pnpm test -- --bail" };
+    const other = feature({ key: "F09", behavior: "Untouched check", state: "passing" });
+    render(<ReadyToMergeTable rows={[edited, other]} />);
+    const row = (key: string) => screen.getByText(key).closest("tr") as HTMLElement;
+    const flag = within(row("F01")).getByText("Edited");
+    expect(flag).toHaveClass("text-amber");
+    expect(flag).toHaveAttribute("title", "pnpm test -- --bail");
+    expect(within(row("F09")).queryByText("Edited")).toBeNull();
   });
 
   it("says when nothing is ready", () => {

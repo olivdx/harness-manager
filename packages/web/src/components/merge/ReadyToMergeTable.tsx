@@ -4,11 +4,25 @@ import type { FeatureRow } from "@/lib/api";
 import { diffText, shortSha } from "@/lib/format";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Flag } from "@/components/ui/Flag";
 
 const muted = (text: string) => <span className="text-muted">{text}</span>;
 
 const COLUMNS: Array<Column<FeatureRow>> = [
-  { key: "key", header: "Key", render: (r) => <span className="font-medium text-fg">{r.key}</span> },
+  {
+    key: "key",
+    header: "Key",
+    render: (r) => (
+      <span className="flex items-center gap-1.5">
+        <span className="font-medium text-fg">{r.key}</span>
+        {r.verificationEdited ? (
+          <Flag tone="amber" title={r.verification}>
+            Edited
+          </Flag>
+        ) : null}
+      </span>
+    ),
+  },
   { key: "behavior", header: "Behavior", truncate: true, render: (r) => <span className="text-fg/80">{r.behavior}</span> },
   {
     key: "branch",
@@ -61,7 +75,9 @@ const COLUMNS: Array<Column<FeatureRow>> = [
 ];
 
 /**
- * Tasks whose verification passed, ready for the user to merge by hand: KEY, BEHAVIOR,
+ * Tasks whose verification passed, ready for the user to merge by hand: KEY (plus an amber
+ * "Edited" flag, titled with the current command, when an agent changed the verification
+ * command: check it before merging), BEHAVIOR,
  * BRANCH and COMMIT of the passed run (mono, 7-char SHA), DIFF (+ins −del) and a link to the
  * passed run's output.
  */

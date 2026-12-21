@@ -102,6 +102,23 @@ describe("TasksTable", () => {
     expect(within(row("F01")).queryByText("Stale")).toBeNull();
   });
 
+  it("flags an edited verification command in amber, with the current command as its title", () => {
+    render(
+      <TasksTable
+        rows={[
+          feature({ key: "F06", behavior: "Edited check", state: "passing", verificationEdited: true, verification: "pnpm test -- --bail" }),
+          feature({ key: "F07", behavior: "Untouched check", state: "passing" }),
+        ]}
+        now={NOW}
+      />,
+    );
+    const row = (key: string) => screen.getByText(key).closest("tr") as HTMLElement;
+    const flag = within(row("F06")).getByText("Edited");
+    expect(flag).toHaveClass("text-amber");
+    expect(flag).toHaveAttribute("title", "pnpm test -- --bail");
+    expect(within(row("F07")).queryByText("Edited")).toBeNull();
+  });
+
   it("shows the claim branch, or the passed run's branch", () => {
     render(<TasksTable rows={ROWS} now={NOW} />);
     expect(screen.getByText("feat/signup")).toHaveClass("font-mono");

@@ -192,4 +192,36 @@ describe("AutoRefresh", () => {
     vi.advanceTimersByTime(1);
     expect(router.refresh).toHaveBeenCalledTimes(1);
   });
+
+  it("skips refreshes while the tab is hidden and refreshes once when it is visible again", () => {
+    vi.useFakeTimers();
+    let state: DocumentVisibilityState = "visible";
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    const show = (next: DocumentVisibilityState) => {
+      state = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      const { unmount } = render(<AutoRefresh intervalMs={1000} />);
+      vi.advanceTimersByTime(1000);
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+
+      show("hidden");
+      vi.advanceTimersByTime(10_000);
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+
+      show("visible");
+      expect(router.refresh).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1000);
+      expect(router.refresh).toHaveBeenCalledTimes(3);
+
+      unmount();
+      show("hidden");
+      show("visible");
+      vi.advanceTimersByTime(5000);
+      expect(router.refresh).toHaveBeenCalledTimes(3);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
 });
