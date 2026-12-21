@@ -4,7 +4,7 @@ import { defineConfig } from "tsup";
 // executable so the Cursor config can be just `command: "harness-mcp"`.
 // Native / engine packages stay external and resolve from node_modules at runtime.
 export default defineConfig({
-  entry: { "harness-mcp": "src/index.ts", "harness-http": "src/http.ts" },
+  entry: { "harness-mcp": "src/index.ts" },
   format: ["esm"],
   platform: "node",
   target: "node20",
@@ -19,5 +19,5 @@ export default defineConfig({
   // Inline the workspace core (its src is TS) so the bundle is self-contained;
   // keep native / Prisma engine packages external to load from node_modules.
   noExternal: [/^@harness\//],
-  external: [/^@prisma\//, "better-sqlite3"],
+  external: [/^@prisma\//, "pg"],
 });
