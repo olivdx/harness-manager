@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHarness, getPrisma, type Harness } from "@harness/core";
 import { createTestDb, type TestDb } from "@harness/core/testing";
-import { buildApp } from "./app.js";
+import { buildApp, isAllowedHost } from "./app.js";
 
 let db: TestDb;
 let harness: Harness;
@@ -151,6 +151,61 @@ describe("repo routes", () => {
     for (const method of ["POST", "PUT", "DELETE", "PATCH"] as const) {
       expect((await app.inject({ method, url: "/repos" })).statusCode).toBe(404);
     }
+  });
+});
+
+describe("unexpected errors", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a throwing read method → bare 500, logged to stderr without the database password", async () => {
+    vi.spyOn(harness.read, "listRepos").mockRejectedValueOnce(
+      new Error("boom while reading postgresql://harness:s3cret-pw@x@harness-postgres:5432/harness"),
+    );
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const res = await app.inject({ method: "GET", url: "/repos" });
+    const logged = write.mock.calls.map((c) => String(c[0])).join("");
+    write.mockRestore();
+
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: "internal error" });
+    expect(res.body).not.toContain("boom");
+    expect(logged).toContain("GET /repos");
+    expect(logged).toContain("boom while reading");
+    expect(logged).not.toContain("s3cret-pw");
+    expect(logged).not.toContain("pw@x");
+    expect(logged).toContain("postgresql://***@harness-postgres:5432/harness");
+  });
+});
+
+describe("Host allowlist (DNS rebinding)", () => {
+  const withHost = (host: string) => app.inject({ method: "GET", url: "/health", headers: { host } });
+
+  it("answers loopback names and the compose service name on any port", async () => {
+    for (const host of ["localhost", "localhost:4000", "LOCALHOST:80", "127.0.0.1:4000", "[::1]:4000", "harness-api:4000"]) {
+      expect((await withHost(host)).statusCode, host).toBe(200);
+    }
+    // Fastify inject's default Host (localhost:80) passes too: every other test relies on it.
+    expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+  });
+
+  it("refuses any other Host with 403", async () => {
+    for (const host of ["evil.example", "evil.example:4000", "127.0.0.1.evil.example", "localhost.evil.example:4000", "harness-web:3000"]) {
+      const res = await withHost(host);
+      expect(res.statusCode, host).toBe(403);
+      expect(res.json()).toEqual({ error: "forbidden host" });
+    }
+    expect((await app.inject({ method: "GET", url: "/repos", headers: { host: "evil.example" } })).statusCode).toBe(403);
+  });
+
+  it("isAllowedHost parses host[:port], bracketed IPv6 and refuses a missing or malformed Host", () => {
+    expect(isAllowedHost("::1")).toBe(true);
+    expect(isAllowedHost("[::1]")).toBe(true);
+    expect(isAllowedHost("harness-api")).toBe(true);
+    expect(isAllowedHost(undefined)).toBe(false);
+    expect(isAllowedHost("")).toBe(false);
+    expect(isAllowedHost("localhost:abc")).toBe(false);
+    expect(isAllowedHost("[::1]x")).toBe(false);
+    expect(isAllowedHost("[::2]:4000")).toBe(false);
   });
 });
 
