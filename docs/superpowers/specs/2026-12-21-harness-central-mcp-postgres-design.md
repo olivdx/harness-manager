@@ -106,7 +106,7 @@ Các khoảng trống so với khóa học mà code hiện tại còn thiếu, v
 │                  ├─ nhận task nguyên tử (transaction Postgres)                   │
 │                  ├─ chạy verify / check trong đúng worktree (hàng đợi chung)     │
 │                  └─ ghi session events, heartbeat                                │
-│                          │ postgresql://localhost:5433                           │
+│                          │ postgresql://localhost:5434                           │
 │  ┌──────────── Docker ───▼─────────────────────────────────────────────────────┐ │
 │  │  harness-postgres ◀── harness-api :4000 ◀── harness-web :3000              │ │
 │  │  (volume harness_pg_data)        harness-migrate (chạy một lần)            │ │
@@ -459,7 +459,7 @@ Tùy chọn, ngoài repo: một dòng trong User Rules của Cursor hoặc trong
 ## 13. Thiết lập một lần ở cấp máy (ghi trong README)
 
 1. **Cấu hình MCP ở cấp user:** `~/.cursor/mcp.json` cho Cursor; `claude mcp add --scope user harness -- node <đường-dẫn>/packages/mcp/dist/harness-mcp.mjs` cho Claude Code. Trên Windows trỏ `node.exe` thẳng vào bundle, không dùng `pnpm exec` hay shim `.cmd`.
-2. **MCP tự tìm cấu hình:** tiến trình MCP đọc `.env` **trong thư mục cài harness-manager, xác định từ vị trí file bundle**, không từ cwd và không cần `--path`. Biến chính: `HARNESS_DATABASE_URL` (mặc định `postgresql://harness:harness@localhost:5433/harness`), `HARNESS_MAX_PARALLEL_RUNS`.
+2. **MCP tự tìm cấu hình:** tiến trình MCP đọc `.env` **trong thư mục cài harness-manager, xác định từ vị trí file bundle**, không từ cwd và không cần `--path`. Biến chính: `HARNESS_DATABASE_URL` (mặc định `postgresql://harness:harness@localhost:5434/harness`), `HARNESS_MAX_PARALLEL_RUNS`.
 3. **Global gitignore:** `git config --global core.excludesFile ~/.gitignore_global` với `.claude/`, `.cursor/`, `AGENTS.md`, `CLAUDE.md`… để file do công cụ tự sinh (vd `.claude/settings.local.json`, worktree mà Claude Code tạo bên trong repo) không lọt vào git, mà không phải sửa `.gitignore` của repo.
 4. **Tắt attribution commit** trong cài đặt user của Claude Code và Cursor. Tên setting tùy phiên bản; builder kiểm tra khi viết README. Trace guard vẫn bắt được nếu bị sót.
 5. **Khi merge:** nên dùng squash merge (rồi `harness_mark_merged`) hoặc đặt lại tên nhánh, vì tên nhánh do client tự sinh có thể lộ ra trong merge commit.
@@ -470,7 +470,7 @@ Tùy chọn, ngoài repo: một dòng trong User Rules của Cursor hoặc trong
 
 | Service | Ghi chú |
 | --- | --- |
-| `harness-postgres` | `postgres:17`, `127.0.0.1:5433:5432`, volume `harness_pg_data`, healthcheck `pg_isready`, user/password/db lấy từ `.env` (mặc định `harness`) |
+| `harness-postgres` | `postgres:17`, `127.0.0.1:5434:5432`, volume `harness_pg_data`, healthcheck `pg_isready`, user/password/db lấy từ `.env` (mặc định `harness`) |
 | `harness-migrate` | Chạy một lần `prisma migrate deploy`, sau khi Postgres healthy |
 | `harness-api` | `127.0.0.1:4000`, chờ migrate xong |
 | `harness-web` | `127.0.0.1:3000` |
@@ -569,7 +569,7 @@ API bổ sung cho giao diện này: `GET /repos/:id/stats/runs?days=14|30` → `
 - Luật không dấu vết không áp cho repo harness-manager.
 
 **[ĐỀ XUẤT]** (người dùng sửa được)
-- Postgres riêng ở cổng 5433; bỏ transport HTTP và container `harness-mcp`.
+- Postgres riêng ở cổng 5434; bỏ transport HTTP và container `harness-mcp`.
 - Khóa repo = commit gốc; `harness_relink` khi lịch sử bị viết lại.
 - Một worktree = một agent; session và WIP=1 theo worktree; claim gắn với worktree.
 - Client tạo worktree, harness không tạo.

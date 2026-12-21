@@ -6,7 +6,7 @@
 
 **Goal:** Move `@harness/core` from SQLite to PostgreSQL with the spec's new schema, give every later task a Postgres test database and a real-git fixture, and replace the old error/schema layer.
 
-**Architecture:** Postgres 17 runs in Docker on `127.0.0.1:5433`. Prisma v7 (`prisma-client` generator, `@prisma/adapter-pg`) is the only data access. Tests get one Postgres schema per test file inside database `harness_test`, migrated with `prisma migrate deploy`. Two invariants Prisma cannot express are partial unique indexes added by hand to the first migration.
+**Architecture:** Postgres 17 runs in Docker on `127.0.0.1:5434`. Prisma v7 (`prisma-client` generator, `@prisma/adapter-pg`) is the only data access. Tests get one Postgres schema per test file inside database `harness_test`, migrated with `prisma migrate deploy`. Two invariants Prisma cannot express are partial unique indexes added by hand to the first migration.
 
 **Tech Stack:** PostgreSQL 17, Prisma 7.8, `pg`, `@prisma/adapter-pg`, Zod 3, Vitest 2, git CLI.
 
@@ -14,9 +14,9 @@
 
 ## Global Constraints
 
-- Postgres image `postgres:17`, published `127.0.0.1:5433:5432`, volume `harness_pg_data`, default user/password/db `harness`.
-- `HARNESS_DATABASE_URL` default `postgresql://harness:harness@localhost:5433/harness`.
-- `HARNESS_TEST_DATABASE_URL` default `postgresql://harness:harness@localhost:5433/harness_test`.
+- Postgres image `postgres:17`, published `127.0.0.1:5434:5432`, volume `harness_pg_data`, default user/password/db `harness`.
+- `HARNESS_DATABASE_URL` default `postgresql://harness:harness@localhost:5434/harness`.
+- `HARNESS_TEST_DATABASE_URL` default `postgresql://harness:harness@localhost:5434/harness_test`.
 - Agent-facing text is English; errors render as `ERROR: … / WHY: … / FIX: …`.
 - The harness never writes files into a managed repo (tests may create temp repos).
 - Every Prisma relation to `Repo` uses `onDelete: Cascade`.
@@ -38,9 +38,9 @@
 - Modify: `.env.example`, `.gitignore`
 
 **Interfaces:**
-- Produces: a healthy `harness-postgres` service reachable at `localhost:5433`.
+- Produces: a healthy `harness-postgres` service reachable at `localhost:5434`.
 
-- [ ] **Step 1: Rewrite `docker-compose.yml`** to contain only `harness-postgres` (`postgres:17`, `restart: unless-stopped`, env `POSTGRES_USER/PASSWORD/DB` from `${HARNESS_PG_USER:-harness}` / `${HARNESS_PG_PASSWORD:-harness}` / `${HARNESS_PG_DB:-harness}`, healthcheck `pg_isready -U ${HARNESS_PG_USER:-harness}` every 3s, port `127.0.0.1:5433:5432`, volume `harness_pg_data:/var/lib/postgresql/data`) and the `harness_pg_data` volume. Remove every Langfuse service, `clickhouse`, `minio`, `redis`, the Langfuse `postgres`, `harness-migrate`, `harness-api`, `harness-web`, `harness-mcp` and their volumes. (Plan 04 re-adds migrate/api/web.)
+- [ ] **Step 1: Rewrite `docker-compose.yml`** to contain only `harness-postgres` (`postgres:17`, `restart: unless-stopped`, env `POSTGRES_USER/PASSWORD/DB` from `${HARNESS_PG_USER:-harness}` / `${HARNESS_PG_PASSWORD:-harness}` / `${HARNESS_PG_DB:-harness}`, healthcheck `pg_isready -U ${HARNESS_PG_USER:-harness}` every 3s, port `127.0.0.1:5434:5432`, volume `harness_pg_data:/var/lib/postgresql/data`) and the `harness_pg_data` volume. Remove every Langfuse service, `clickhouse`, `minio`, `redis`, the Langfuse `postgres`, `harness-migrate`, `harness-api`, `harness-web`, `harness-mcp` and their volumes. (Plan 04 re-adds migrate/api/web.)
 
 - [ ] **Step 2: Rewrite `.env.example`**: `HARNESS_DATABASE_URL`, `HARNESS_TEST_DATABASE_URL` (defaults above), `HARNESS_PG_USER/PASSWORD/DB=harness`, `HARNESS_MAX_PARALLEL_RUNS=` (empty = half the CPUs). Drop all `LANGFUSE_*` and `HARNESS_DB_URL`. Add `backups/` to `.gitignore`; drop the SQLite lines (`*.db`, `*.db-journal`, `prisma/dev.db`).
 
@@ -69,13 +69,13 @@ git commit -m "chore: run harness Postgres in compose, drop Langfuse stack"
 **Interfaces:**
 - Produces:
   - `getPrisma(databaseUrl?: string): PrismaClient` — lazy singleton when no URL; reads `HARNESS_DATABASE_URL`, falls back to `DEFAULT_DATABASE_URL`; passes the URL's `schema` search param to `PrismaPg` (its `schema` option).
-  - `DEFAULT_DATABASE_URL = "postgresql://harness:harness@localhost:5433/harness"`
+  - `DEFAULT_DATABASE_URL = "postgresql://harness:harness@localhost:5434/harness"`
   - `@harness/core/testing` → `createTestDb(): Promise<TestDb>` where `TestDb = { prisma: PrismaClient; url: string; dispose(): Promise<void> }`.
   - Vitest `globalSetup` file `packages/core/src/testing/global-setup.ts` that later packages' vitest configs also reference.
 
 - [ ] **Step 1: Rewrite `prisma/schema.prisma`** exactly per spec §8 (enums `RepoStatus`, `FeatureState` incl. `merged`, `SessionStatus`, `DocKind`, `RunKind`, `RunStatus`, `EventKind`; models `Repo`, `Feature`, `Agent`, `Decision`, `RepoNotes`, `Document`, `Session`, `SessionEvent`, `VerificationRun`), `datasource db { provider = "postgresql" }`, same generator block as today. Add relations: every `repoId` → `Repo` with `onDelete: Cascade`; `SessionEvent.sessionId` → `Session` cascade; `VerificationRun.featureId` → `Feature` `onDelete: SetNull`; `Feature.passedRunId` → `VerificationRun` (`@relation("PassedRun")`, `onDelete: SetNull`). Add `@@index([repoId, state])` on `Feature`, `@@index([repoId, status])` on `Session`, `@@index([sessionId, at])` on `SessionEvent`. Put a schema comment above `Session` and `Feature` naming the hand-written partial indexes of Step 3 so a future `migrate dev` keeps them.
 
-- [ ] **Step 2: Swap dependencies and config.** `packages/core/package.json`: remove `@prisma/adapter-better-sqlite3`, `better-sqlite3`, `@types/better-sqlite3`, `gray-matter`; add `@prisma/adapter-pg@7.8.0`, `pg`, `@types/pg` (dev); add export `"./testing": "./src/testing/index.ts"`. Root `package.json`: remove the `better-sqlite3` override; `postinstall` becomes `prisma generate` only (Plan 03 re-adds the MCP build); replace `prisma:push` with `"db:migrate": "prisma migrate deploy"`. `prisma.config.ts`: `url: process.env.HARNESS_DATABASE_URL ?? "postgresql://harness:harness@localhost:5433/harness"`. `tsconfig.base.json` paths: add `"@harness/core/testing": ["packages/core/src/testing/index.ts"]`. Run `pnpm install`.
+- [ ] **Step 2: Swap dependencies and config.** `packages/core/package.json`: remove `@prisma/adapter-better-sqlite3`, `better-sqlite3`, `@types/better-sqlite3`, `gray-matter`; add `@prisma/adapter-pg@7.8.0`, `pg`, `@types/pg` (dev); add export `"./testing": "./src/testing/index.ts"`. Root `package.json`: remove the `better-sqlite3` override; `postinstall` becomes `prisma generate` only (Plan 03 re-adds the MCP build); replace `prisma:push` with `"db:migrate": "prisma migrate deploy"`. `prisma.config.ts`: `url: process.env.HARNESS_DATABASE_URL ?? "postgresql://harness:harness@localhost:5434/harness"`. `tsconfig.base.json` paths: add `"@harness/core/testing": ["packages/core/src/testing/index.ts"]`. Run `pnpm install`.
 
 - [ ] **Step 3: Generate and edit the first migration**
 
