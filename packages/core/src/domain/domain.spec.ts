@@ -119,6 +119,13 @@ describe("OPERATING_RULES", () => {
   it("names the base of a new branch", () => {
     expect(OPERATING_RULES).toContain("git switch -c feat/<key>-<slug> <main>");
   });
+
+  it("gives loops a stop rule that does not spin while tasks wait for a merge", () => {
+    expect(OPERATING_RULES).toContain(
+      "stop when `done` is true, or when `nextReady` is empty and you hold no claim (wait for the user to merge)",
+    );
+    expect(OPERATING_RULES).not.toContain("nothing left to claim");
+  });
 });
 
 describe("DEFAULT_AGENTS", () => {

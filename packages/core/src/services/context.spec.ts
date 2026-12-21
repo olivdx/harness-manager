@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { OPERATING_RULES } from "../domain/operating-rules.js";
+import { NO_TRACE_RULES, OPERATING_RULES, UNMANAGED_RULES } from "../domain/operating-rules.js";
 import type { HarnessError } from "../errors.js";
 import { getPrisma } from "../db/client.js";
 import { createHarness, type Harness } from "../harness.js";
@@ -44,8 +44,44 @@ describe("ContextService.getContext", () => {
     const git = await createGitRepo();
     fixtures.push(git);
     const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-    expect(await h.context.getContext(git.dir)).toEqual({ managed: false, relinkSuggested: false });
+    const ctx = await h.context.getContext(git.dir);
+    expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES });
+    // Spec §12.3: the no-trace rules reach agents in every repo, registered or not.
+    if (ctx.managed) throw new Error("unexpected");
+    expect(ctx.rules).toContain(NO_TRACE_RULES);
+    expect(ctx.rules).toContain("AGENTS.md");
+    expect(ctx.rules).toContain("Co-authored-by");
   }, 60_000);
+
+  it("recovers a worktree whose MCP process died: abandons it, errors its run, reopens and warns", async () => {
+    const { git, h, repo } = await setup();
+    const wa = await git.worktree("feat/a", "wa");
+    const ra = await h.repos.require(wa);
+    // Left behind by a process that died. 999999 is never a live pid on Windows (pids are multiples of 4).
+    const dead = createHarness({ prisma: db.prisma, databaseUrl: db.url, pid: 999999 });
+    const ghost = (await dead.sessions.openOrReuse(repo, ra.info)).session;
+    await dead.features.claim(repo, ra.info, ghost, "F01");
+    await db.prisma.feature.updateMany({ where: { repoId: repo.id, key: "F01" }, data: { pauseNote: "tests half written" } });
+    const run = await db.prisma.verificationRun.create({
+      data: {
+        repoId: repo.id, sessionId: ghost.id, kind: "feature", status: "running", command: VERIFY,
+        cwd: ra.info.worktreePath, pid: 999999, branch: "feat/a", commitSha: ra.info.headSha, dirty: false,
+      },
+    });
+
+    const ctx = managed(await h.context.getContext(wa));
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id: ghost.id } })).status).toBe("abandoned");
+    const r = await db.prisma.verificationRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(r.status).toBe("error");
+    expect(r.stderrTail).toContain("999999");
+    expect(ctx.session.id).not.toBe(ghost.id);
+    expect(ctx.session.reused).toBe(false);
+    expect(ctx.claim).toMatchObject({ key: "F01", state: "active", pauseNote: "tests half written" });
+    expect(ctx.previousSession).toMatchObject({ status: "abandoned" });
+    expect(ctx.warnings).toContain(
+      "Claim F01 was inherited from an abandoned session. Read its pauseNote, then verify it or release it.",
+    );
+  }, 120_000);
 
   it("includes rules only when the session was just opened", async () => {
     const git = await createGitRepo();
@@ -56,6 +92,7 @@ describe("ContextService.getContext", () => {
     expect(first.managed).toBe(true);
     expect(first.rules).toBe(OPERATING_RULES);
     expect(first.session.reused).toBe(false);
+    expect(first.previousSession).toBeNull();
     const second = managed(await h.context.getContext(git.dir));
     expect("rules" in second).toBe(false);
     expect(second.session.reused).toBe(true);
@@ -166,12 +203,20 @@ describe("ContextService.getContext", () => {
       status: "unclean",
       endCommit: ra.info.headSha,
       summary: "x",
-      notes: {},
-      handoffReport: { issues: [{ check: "clean_tree", error: "e", why: "w", fix: "f" }] },
+      notes: { completed: [], nextSteps: ["commit wip.txt"], knownIssues: [], testStatus: null },
+      handoffReport: { issues: [{ check: "clean_tree", error: "e", why: "w", fix: "f" }], runIds: [] },
+      forceReason: "out of context",
     });
     const ctx = managed(await h.context.getContext(wa));
     expect(ctx.session.reused).toBe(false);
-    expect(ctx.warnings.some((w) => w.includes("unclean") && w.includes("clean_tree"))).toBe(true);
+    expect(ctx.warnings.some((w) => w.includes("unclean") && w.includes("clean_tree") && w.includes("previousSession"))).toBe(true);
+    expect(ctx.previousSession).toEqual({
+      status: "unclean",
+      summary: "x",
+      forceReason: "out of context",
+      nextSteps: ["commit wip.txt"],
+      issues: [{ check: "clean_tree", error: "e", why: "w", fix: "f" }],
+    });
   }, 120_000);
 
   it("harness.shutdown stops the runs this process is executing", async () => {

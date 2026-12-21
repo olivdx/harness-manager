@@ -1,6 +1,6 @@
 import { withDbErrors } from "../db/client.js";
-import { OPERATING_RULES } from "../domain/operating-rules.js";
-import type { DocKind, FeatureState, RepoStatus } from "../generated/prisma/client.js";
+import { OPERATING_RULES, UNMANAGED_RULES } from "../domain/operating-rules.js";
+import type { DocKind, FeatureState, RepoStatus, SessionStatus } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
 import type { CheckCommand } from "../schemas/index.js";
 import type { ChecksService } from "./checks.js";
@@ -43,10 +43,28 @@ export interface ManagedContext {
   docs: Array<{ slug: string; kind: DocKind; title: string; trigger: string | null }>;
   agents: Array<{ key: string; role: string; model: string | null; instructions: string }>;
   readiness: { ready: boolean; missing: string[] };
+  /** The previous session of this worktree, when it ended unclean or abandoned: what to review. */
+  previousSession: PreviousSession | null;
   warnings: string[];
 }
 
-export type ContextResult = { managed: false; relinkSuggested: boolean } | ManagedContext;
+export interface PreviousSession {
+  status: SessionStatus;
+  summary: string | null;
+  forceReason: string | null;
+  nextSteps: string[];
+  /** The issues its handoff reported (empty for an abandoned session, which never handed off). */
+  issues: Array<{ check: string; error: string; why: string; fix: string }>;
+}
+
+/** Unregistered repo: no session, but the no-trace rules (UNMANAGED_RULES) still apply (spec §12.3). */
+export interface UnmanagedContext {
+  managed: false;
+  relinkSuggested: boolean;
+  rules: string;
+}
+
+export type ContextResult = UnmanagedContext | ManagedContext;
 
 const STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
 
@@ -54,14 +72,21 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
-function issueChecks(report: unknown): string[] {
+function reportIssues(report: unknown): PreviousSession["issues"] {
   if (typeof report !== "object" || report === null) return [];
   const issues = (report as { issues?: unknown }).issues;
   if (!Array.isArray(issues)) return [];
-  const out: string[] = [];
+  const out: PreviousSession["issues"] = [];
   for (const i of issues) {
-    const c = (i as { check?: unknown } | null)?.check;
-    if (typeof c === "string" && !out.includes(c)) out.push(c);
+    if (typeof i !== "object" || i === null) continue;
+    const { check, error, why, fix } = i as Record<string, unknown>;
+    if (typeof check !== "string") continue;
+    out.push({
+      check,
+      error: typeof error === "string" ? error : "",
+      why: typeof why === "string" ? why : "",
+      fix: typeof fix === "string" ? fix : "",
+    });
   }
   return out;
 }
@@ -84,7 +109,7 @@ export class ContextService {
   private async build(repoRoot: string): Promise<ContextResult> {
     const { prisma } = this.deps;
     const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
-    if (!repo) return { managed: false, relinkSuggested: relinkCandidate !== null };
+    if (!repo) return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES };
 
     await this.sessions.sweepDead(repo.id);
     await this.runs.sweepOrphans();
@@ -116,12 +141,22 @@ export class ContextService {
     const mine = all.find((f) => held(f) && f.claimWorktree === info.worktreePath) ?? null;
 
     const warnings: string[] = [];
+    let previousSession: PreviousSession | null = null;
     if (previous && (previous.status === "unclean" || previous.status === "abandoned")) {
-      const checks = issueChecks(previous.handoffReport);
+      const issues = reportIssues(previous.handoffReport);
+      const notesObj = typeof previous.notes === "object" && previous.notes !== null ? (previous.notes as Record<string, unknown>) : {};
+      previousSession = {
+        status: previous.status,
+        summary: previous.summary,
+        forceReason: previous.forceReason,
+        nextSteps: strings(notesObj.nextSteps),
+        issues,
+      };
+      const checks = [...new Set(issues.map((i) => i.check))];
       warnings.push(
         `Previous session in this worktree ended ${previous.status}` +
           (checks.length ? ` (issues: ${checks.join(", ")})` : "") +
-          `. Review it before continuing.`,
+          `. Review previousSession before continuing.`,
       );
       if (previous.status === "abandoned" && mine) {
         warnings.push(
@@ -187,6 +222,7 @@ export class ContextService {
       docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
       agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
       readiness,
+      previousSession,
       warnings,
     };
   }
