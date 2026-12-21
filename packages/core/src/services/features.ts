@@ -1,0 +1,386 @@
+import { HarnessError } from "../errors.js";
+import type { Feature, FeatureState, Prisma, Repo, RunStatus, Session } from "../generated/prisma/client.js";
+import { assertEditable, assertMeaningfulVerification, assertNoDependencyCycle } from "../domain/rules.js";
+import type { WorktreeInfo } from "../git/inspect.js";
+import type { HarnessDeps } from "../harness.js";
+import type { FeatureInput } from "../schemas/index.js";
+import { isUniqueViolation } from "./db-errors.js";
+import { recordEvent } from "./events.js";
+import type { RepoService } from "./repos.js";
+import type { RunService } from "./runs.js";
+
+export type FeatureView = Feature & {
+  ready: boolean;
+  lastRun: { id: string; status: RunStatus; finishedAt: Date | null; commitSha: string } | null;
+};
+
+const CLEAR_CLAIM = {
+  claimWorktree: null,
+  claimBranch: null,
+  claimedAt: null,
+  pauseNote: null,
+  blockedReason: null,
+} as const;
+
+function deps_(f: Feature): string[] {
+  return Array.isArray(f.dependsOn) ? (f.dependsOn as string[]) : [];
+}
+
+export class FeatureService {
+  constructor(
+    private readonly deps: HarnessDeps,
+    // Used by verify/applyVerifyResult (next task).
+    protected readonly runs: RunService,
+    private readonly repos: RepoService,
+  ) {}
+
+  private async transition(
+    session: Session,
+    key: string,
+    from: string,
+    to: string,
+    input?: unknown,
+  ): Promise<void> {
+    await recordEvent(this.deps.prisma, session.id, {
+      kind: "state_change",
+      name: `${key}: ${from}→${to}`,
+      input,
+      ok: true,
+    });
+  }
+
+  private async mustGet(repoId: string, key: string): Promise<Feature> {
+    const f = await this.deps.prisma.feature.findUnique({ where: { repoId_key: { repoId, key } } });
+    if (!f) {
+      throw new HarnessError({
+        code: "NOT_FOUND",
+        error: `Feature ${key} does not exist.`,
+        why: "No feature with that key is registered for this repo.",
+        fix: "Call harness_list_features to see the available keys, or create it with harness_upsert_feature.",
+      });
+    }
+    return f;
+  }
+
+  async upsert(repo: Repo, session: Session, input: FeatureInput): Promise<Feature> {
+    const { prisma, now } = this.deps;
+    assertMeaningfulVerification(input.verification);
+    const all = await prisma.feature.findMany({ where: { repoId: repo.id } });
+    const existing = all.find((f) => f.key === input.key) ?? null;
+    const dependsOn = input.dependsOn ?? (existing ? deps_(existing) : []);
+    const known = new Set(all.map((f) => f.key));
+    for (const dep of dependsOn) {
+      if (!known.has(dep)) {
+        throw new HarnessError({
+          code: "NOT_FOUND",
+          error: `Dependency ${dep} of ${input.key} does not exist.`,
+          why: "A feature can only depend on features that are already registered.",
+          fix: `Create ${dep} first, or remove it from dependsOn.`,
+        });
+      }
+    }
+    assertNoDependencyCycle(
+      all.map((f) => ({ key: f.key, dependsOn: deps_(f) })),
+      input.key,
+      dependsOn,
+    );
+
+    if (!existing) {
+      const state: FeatureState = input.state ?? "not_started";
+      const created = await prisma.feature.create({
+        data: {
+          repoId: repo.id,
+          key: input.key,
+          behavior: input.behavior,
+          verification: input.verification,
+          timeoutSec: input.timeoutSec ?? null,
+          exclusive: input.exclusive ?? false,
+          dependsOn: dependsOn as Prisma.InputJsonValue,
+          state,
+          blockedReason: state === "blocked" ? (input.blockedReason ?? null) : null,
+          verificationEditedAt: now(),
+        },
+      });
+      await this.transition(session, input.key, "∅", state, { created: true });
+      return created;
+    }
+
+    assertEditable(existing, input.verification);
+    const verificationChanged = existing.verification !== input.verification;
+    const updated = await prisma.feature.update({
+      where: { id: existing.id },
+      data: {
+        behavior: input.behavior,
+        verification: input.verification,
+        dependsOn: dependsOn as Prisma.InputJsonValue,
+        ...(input.timeoutSec !== undefined ? { timeoutSec: input.timeoutSec } : {}),
+        ...(input.exclusive !== undefined ? { exclusive: input.exclusive } : {}),
+        ...(existing.state === "blocked" && input.blockedReason ? { blockedReason: input.blockedReason } : {}),
+        ...(verificationChanged ? { verificationEditedAt: now() } : {}),
+      },
+    });
+    if (verificationChanged) {
+      await this.transition(session, input.key, existing.state, existing.state, { verificationEdited: true });
+    }
+    return updated;
+  }
+
+  async list(repoId: string, filter?: { state?: FeatureState; ready?: boolean }): Promise<FeatureView[]> {
+    const { prisma } = this.deps;
+    const repo = await prisma.repo.findUnique({ where: { id: repoId } });
+    const all = await prisma.feature.findMany({ where: { repoId }, orderBy: { key: "asc" } });
+    const merged = new Set(all.filter((f) => f.state === "merged").map((f) => f.key));
+    const runs = await prisma.verificationRun.findMany({
+      where: { repoId, kind: "feature", featureId: { in: all.map((f) => f.id) } },
+      orderBy: { queuedAt: "desc" },
+      select: { id: true, featureId: true, status: true, finishedAt: true, commitSha: true },
+    });
+    const latest = new Map<string, FeatureView["lastRun"]>();
+    for (const r of runs) {
+      if (r.featureId && !latest.has(r.featureId)) {
+        latest.set(r.featureId, { id: r.id, status: r.status, finishedAt: r.finishedAt, commitSha: r.commitSha });
+      }
+    }
+    const views = all.map<FeatureView>((f) => ({
+      ...f,
+      ready: repo?.status === "ready" && f.state === "not_started" && deps_(f).every((d) => merged.has(d)),
+      lastRun: latest.get(f.id) ?? null,
+    }));
+    return views.filter(
+      (v) => (filter?.state === undefined || v.state === filter.state) && (filter?.ready === undefined || v.ready === filter.ready),
+    );
+  }
+
+  async claim(repo: Repo, info: WorktreeInfo, session: Session, key?: string): Promise<Feature> {
+    const { prisma, now } = this.deps;
+    const fresh = await prisma.repo.findUnique({ where: { id: repo.id } });
+    if (fresh?.status !== "ready") {
+      throw new HarnessError({
+        code: "NOT_READY",
+        error: "The repo is not ready; tasks cannot be claimed yet.",
+        why: "Claims are only allowed once the repo's setup and baseline checks have passed (status ready).",
+        fix: "Finish repo initialization (harness_init / harness_run_checks) until the repo is ready, then retry.",
+      });
+    }
+    const branch = info.branch;
+    if (branch === null) {
+      throw new HarnessError({
+        code: "DETACHED_HEAD",
+        error: "HEAD is detached; there is no branch to claim a task on.",
+        why: "A claim is tied to the branch the work will be merged from.",
+        fix: `Create a branch first: git switch -c feat/${key ?? "<key>"}-<slug>`,
+      });
+    }
+    const main = await this.repos.mainBranch(repo, info);
+    if (branch === main) {
+      throw new HarnessError({
+        code: "ON_MAIN_BRANCH",
+        error: `This worktree is on the main branch (${main}); tasks cannot be claimed here.`,
+        why: "Work on the main branch cannot be isolated from other agents.",
+        fix: `Create a task branch in a worktree first: git switch -c feat/${key ?? "<key>"}-<slug>, then claim again.`,
+      });
+    }
+    const unmerged = await prisma.feature.findFirst({
+      where: { repoId: repo.id, state: "passing", claimBranch: branch },
+    });
+    if (unmerged) {
+      throw new HarnessError({
+        code: "BRANCH_HAS_UNMERGED_TASK",
+        error: `Branch ${branch} still carries ${unmerged.key}, which passed but is not merged.`,
+        why: "Starting another task on the same branch would mix two tasks in one merge.",
+        fix: `Merge ${branch} and call harness_mark_merged for ${unmerged.key}, or switch to a new branch: git switch -c feat/<key>-<slug>`,
+      });
+    }
+    const held = await prisma.feature.findFirst({
+      where: { repoId: repo.id, claimWorktree: info.worktreePath, state: { in: ["active", "blocked"] } },
+    });
+    if (held) throw wipLimit(held, info);
+
+    if (key !== undefined) {
+      const f = await this.mustGet(repo.id, key);
+      if (f.state !== "not_started") {
+        if (f.state === "active") {
+          throw new HarnessError({
+            code: "TASK_TAKEN",
+            error: `${key} is already active (claimed by ${f.claimWorktree ?? "another worktree"}).`,
+            why: "Only one worktree can work on a task at a time.",
+            fix: "Call harness_claim_task without a key to take the next ready task.",
+          });
+        }
+        throw new HarnessError({
+          code: "TASK_NOT_CLAIMABLE",
+          error: `${key} is ${f.state}; only not_started tasks can be claimed.`,
+          why: "Tasks that are blocked, passing or merged are not up for grabs.",
+          fix: "Call harness_list_features and pick a not_started task whose dependencies are merged.",
+        });
+      }
+      const merged = await prisma.feature.findMany({
+        where: { repoId: repo.id, key: { in: deps_(f) }, state: "merged" },
+        select: { key: true },
+      });
+      const missing = deps_(f).filter((d) => !merged.some((m) => m.key === d));
+      if (missing.length > 0) {
+        throw new HarnessError({
+          code: "DEPENDENCIES_NOT_MERGED",
+          error: `${key} depends on ${missing.join(", ")}, which ${missing.length === 1 ? "is" : "are"} not merged yet.`,
+          why: "A task may only start once everything it depends on is merged.",
+          fix: "Claim a different ready task (harness_claim_task without a key) or wait for the dependencies to merge.",
+        });
+      }
+      const won = await this.tryClaim(f, info, branch, now());
+      if (!won) {
+        throw new HarnessError({
+          code: "TASK_TAKEN",
+          error: `${key} was claimed by someone else just now.`,
+          why: "Another worktree won the race for this task.",
+          fix: "Call harness_claim_task without a key to take the next ready task.",
+        });
+      }
+      return this.finishClaim(session, won, info, branch);
+    }
+
+    const candidates = await this.list(repo.id, { ready: true });
+    for (const c of candidates) {
+      const won = await this.tryClaim(c, info, branch, now());
+      if (won) return this.finishClaim(session, won, info, branch);
+    }
+    throw new HarnessError({
+      code: "TASK_NOT_CLAIMABLE",
+      error: "No task is ready to claim.",
+      why: "Every task is already claimed, blocked, finished, or waiting on unmerged dependencies.",
+      fix: "Wait for running tasks to merge, or call harness_list_features to see what is pending.",
+    });
+  }
+
+  /** Conditional claim; resolves to the claimed feature, or null when someone else won it. */
+  private async tryClaim(f: Feature, info: WorktreeInfo, branch: string, at: Date): Promise<Feature | null> {
+    const { prisma } = this.deps;
+    try {
+      const { count } = await prisma.feature.updateMany({
+        where: { id: f.id, state: "not_started" },
+        data: {
+          state: "active",
+          claimWorktree: info.worktreePath,
+          claimBranch: branch,
+          claimedAt: at,
+          pauseNote: null,
+        },
+      });
+      if (count === 0) return null;
+    } catch (e) {
+      if (isUniqueViolation(e, "claimWorktree")) {
+        throw new HarnessError({
+          code: "WIP_LIMIT",
+          error: `This worktree already holds an active task (${info.worktreePath}).`,
+          why: "WIP=1 per worktree: a concurrent claim from this worktree won first.",
+          fix: "Finish or release the task you hold (harness_release_task), then claim again.",
+        });
+      }
+      throw e;
+    }
+    return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
+  }
+
+  private async finishClaim(session: Session, f: Feature, info: WorktreeInfo, branch: string): Promise<Feature> {
+    await this.transition(session, f.key, "not_started", "active", { worktree: info.worktreePath, branch });
+    return f;
+  }
+
+  async release(
+    repo: Repo,
+    info: WorktreeInfo,
+    session: Session,
+    key: string,
+    to: "not_started" | "blocked",
+    reason: string,
+  ): Promise<Feature> {
+    const { prisma } = this.deps;
+    const f = await this.mustGet(repo.id, key);
+    if (f.state !== "active" && f.state !== "blocked") {
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: `${key} is ${f.state}; only active or blocked tasks can be released.`,
+        why: "Release gives back a task that is currently held by a worktree.",
+        fix: "Use harness_reopen_task for passing/merged tasks, or claim it if it is not_started.",
+      });
+    }
+    if (f.claimWorktree !== info.worktreePath) {
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: `${key} is held by ${f.claimWorktree ?? "another worktree"}, not by this worktree.`,
+        why: "Only the worktree that holds a claim may release it.",
+        fix: `Run the release from ${f.claimWorktree ?? "the holding worktree"}.`,
+      });
+    }
+    const data: Prisma.FeatureUpdateManyMutationInput =
+      to === "blocked" ? { state: "blocked", blockedReason: reason } : { state: "not_started", ...CLEAR_CLAIM };
+    const { count } = await prisma.feature.updateMany({ where: { id: f.id, state: f.state }, data });
+    if (count === 0) return this.release(repo, info, session, key, to, reason);
+    await this.transition(session, key, f.state, to, { reason, worktree: info.worktreePath });
+    return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
+  }
+
+  async reopen(repo: Repo, session: Session, key: string, reason: string): Promise<Feature> {
+    const { prisma } = this.deps;
+    if (!reason || reason.trim() === "") {
+      throw new HarnessError({
+        code: "VALIDATION",
+        error: "A reason is required to reopen a task.",
+        why: "Reopening discards a passing/merged result; the audit trail must say why.",
+        fix: "Pass a non-empty reason describing what regressed or was missed.",
+      });
+    }
+    const f = await this.mustGet(repo.id, key);
+    if (f.state !== "passing" && f.state !== "merged") {
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: `${key} is ${f.state}; only passing or merged tasks can be reopened.`,
+        why: "Reopen resets a finished task back to not_started.",
+        fix: "Use harness_release_task for active/blocked tasks.",
+      });
+    }
+    const { count } = await prisma.feature.updateMany({
+      where: { id: f.id, state: f.state },
+      data: {
+        state: "not_started",
+        passedRunId: null,
+        stale: false,
+        regressed: false,
+        mergedAt: null,
+        ...CLEAR_CLAIM,
+      },
+    });
+    if (count === 0) return this.reopen(repo, session, key, reason);
+    await this.transition(session, key, f.state, "not_started", { reason });
+    return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
+  }
+
+  async markMerged(repo: Repo, session: Session, key: string): Promise<Feature> {
+    const { prisma, now } = this.deps;
+    const f = await this.mustGet(repo.id, key);
+    if (f.state !== "passing") {
+      throw new HarnessError({
+        code: "INVALID_STATE",
+        error: `${key} is ${f.state}; only passing tasks can be marked merged.`,
+        why: "A task must pass server-side verification before its merge is recorded.",
+        fix: "Run harness_verify_feature until the task is passing, then merge and mark it merged.",
+      });
+    }
+    const { count } = await prisma.feature.updateMany({
+      where: { id: f.id, state: "passing" },
+      data: { state: "merged", mergedAt: now(), claimWorktree: null, claimBranch: null, claimedAt: null, pauseNote: null },
+    });
+    if (count === 0) return this.markMerged(repo, session, key);
+    await this.transition(session, key, "passing", "merged");
+    return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
+  }
+}
+
+function wipLimit(held: Feature, info: WorktreeInfo): HarnessError {
+  return new HarnessError({
+    code: "WIP_LIMIT",
+    error: `This worktree already holds ${held.key} (${held.state}).`,
+    why: `WIP=1 per worktree (${info.worktreePath}); a second task cannot be claimed.`,
+    fix: `Finish ${held.key}, or release it with harness_release_task, then claim again.`,
+  });
+}
