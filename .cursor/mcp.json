@@ -1,12 +1,8 @@
 {
   "mcpServers": {
     "harness": {
-      "command": "C:/Program Files/nodejs/node.exe",
-      "args": [
-        "${workspaceFolder}/packages/mcp/dist/harness-mcp.mjs",
-        "--path",
-        "${workspaceFolder}"
-      ]
+      "command": "node",
+      "args": ["${workspaceFolder}/packages/mcp/dist/harness-mcp.mjs"]
     }
   }
 }

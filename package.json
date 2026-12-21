@@ -11,7 +11,8 @@
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:backup": "tsx scripts/db-backup.ts",
-    "db:restore": "tsx scripts/db-restore.ts"
+    "db:restore": "tsx scripts/db-restore.ts",
+    "docs:prompts": "tsx scripts/render-prompts.ts"
   },
   "devDependencies": {
     "nx": "^20.3.0",
