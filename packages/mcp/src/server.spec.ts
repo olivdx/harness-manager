@@ -1,0 +1,81 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createHarness, HARNESS_TOOL_NAMES, type Harness } from "@harness/core";
+import { createTestDb, type TestDb } from "@harness/core/testing";
+import { createMcpServer } from "./server.js";
+import { PROMPTS } from "./prompts.js";
+
+let db: TestDb;
+let harness: Harness;
+let client: Client;
+
+beforeAll(async () => {
+  db = await createTestDb();
+  harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
+  const server = createMcpServer(harness);
+  client = new Client({ name: "c", version: "0" }, { capabilities: {} });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+});
+
+afterAll(async () => {
+  await client.close();
+  await harness.shutdown();
+  await db.dispose();
+});
+
+const promptText = async (name: string, args?: Record<string, string>) => {
+  const r = await client.getPrompt({ name, arguments: args });
+  return r.messages.map((m) => (m.content.type === "text" ? m.content.text : "")).join("\n");
+};
+
+describe("createMcpServer", () => {
+  it("instructions carry the operating rules", () => {
+    const text = client.getInstructions() ?? "";
+    expect(text).toContain("harness_get_context");
+    expect(text).toContain("Co-authored-by");
+  });
+
+  it("lists the 22 tools", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([...HARNESS_TOOL_NAMES].sort());
+  });
+
+  it("lists the 6 prompts", async () => {
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((p) => p.name).sort()).toEqual(
+      ["harness-dispatch", "harness-end", "harness-init", "harness-plan", "harness-start", "harness-worker"],
+    );
+  });
+
+  it("harness-dispatch renders maxWorkers, the worker prompt and ready listing; never merges", async () => {
+    const t = await promptText("harness-dispatch", { maxWorkers: "5" });
+    expect(t).toContain("5");
+    expect(t).toContain("harness-worker");
+    expect(t).toContain("harness_list_features");
+    expect(t).toMatch(/never merge/i);
+    expect(await promptText("harness-dispatch")).toContain("3");
+  });
+
+  it("harness-worker names the worker loop tools", async () => {
+    const t = await promptText("harness-worker");
+    for (const n of ["harness_get_context", "harness_claim_task", "harness_verify_feature", "harness_handoff"]) expect(t).toContain(n);
+  });
+
+  it("harness-plan substitutes the goal", async () => {
+    expect(await promptText("harness-plan", { goal: "ship billing" })).toContain("ship billing");
+  });
+
+  it("every harness_* token in prompts is a real tool", () => {
+    const known = new Set<string>(HARNESS_TOOL_NAMES);
+    for (const p of PROMPTS) {
+      for (const t of p.render({ goal: "g", maxWorkers: "3" }).match(/\bharness_[a-z_]+/g) ?? []) expect(known.has(t)).toBe(true);
+    }
+  });
+
+  it("a tool call over the wire returns the error text for a bad call", async () => {
+    const r = await client.callTool({ name: "harness_get_doc", arguments: { bogus: 1 } });
+    expect(r.isError).toBe(true);
+  });
+});
