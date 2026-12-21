@@ -10,5 +10,5 @@
     "plugins": [{ "name": "next" }],
     "paths": { "@/*": ["./src/*"], "@harness/core": ["../core/src/index.ts"] }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "next-env.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "next-env.d.ts", "vitest.setup.ts"]
 }

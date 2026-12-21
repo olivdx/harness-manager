@@ -1,39 +1,52 @@
 @import "tailwindcss";
 
-/* Botanical / Organic Serif — design tokens via Tailwind v4 @theme. */
+/*
+ * Dark dashboard tokens, sampled from docs/superpowers/specs/assets/2026-12-21-dashboard-style-reference.png.
+ * Fonts come from next/font/google in app/layout.tsx (--font-inter, --font-geist-mono on <html>).
+ */
 @theme {
-  /* Earthbound palette — every color derives from nature, no artificial brights */
-  --color-bg: #f9f8f4;          /* warm alabaster / rice paper */
-  --color-forest: #2d3a31;      /* deep forest green — primary text */
-  --color-sage: #8c9a84;        /* sage accent */
-  --color-clay: #dccfc2;        /* soft clay / mushroom */
-  --color-clay-soft: #f2f0eb;   /* pale clay surface */
-  --color-stone: #e6e2da;       /* delicate border */
-  --color-terracotta: #c27b66;  /* interactive pop / hover */
-  --color-card: #ffffff;
+  --color-bg: #0d0c0f; /* sidebar / app backdrop */
+  --color-panel: #111113; /* content frame, cards, right panel */
+  --color-panel-2: #242426; /* table header band, kbd, active nav item, raised controls */
+  --color-border: #232325; /* hairline borders and dividers */
+  --color-fg: #ffffff; /* headings and primary text */
+  --color-muted: #9d9ca1; /* secondary text, mono labels, axis text */
+  --color-accent: #0080ff; /* chart squares, focus rings, links */
+  --color-green: #36e985; /* "Running" pill */
+  --color-blue: #3b8eea; /* "Active" pill */
+  --color-amber: #f5a524;
+  --color-red: #e5484d;
 
-  /* Typography — Playfair for headings, Source Sans for body (loaded via next/font) */
-  --font-display: var(--font-playfair), Georgia, serif;
-  --font-body: var(--font-source-sans), system-ui, sans-serif;
+  --radius-card: 12px;
 
-  /* Soft, diffused, forest-tinted elevation — no harsh dark drops */
-  --shadow-soft: 0 4px 6px -1px rgb(45 58 49 / 0.05);
-  --shadow-medium: 0 10px 15px -3px rgb(45 58 49 / 0.05);
-  --shadow-large: 0 20px 40px -10px rgb(45 58 49 / 0.05);
-  --shadow-bloom: 0 25px 50px -12px rgb(45 58 49 / 0.15);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
 @layer base {
   html {
+    color-scheme: dark;
     background-color: var(--color-bg);
-    color: var(--color-forest);
-    font-family: var(--font-body);
+    color: var(--color-fg);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
-  body { margin: 0; }
-  h1, h2, h3, h4 {
-    font-family: var(--font-display);
-    font-weight: 600;
-    letter-spacing: -0.01em;
+
+  body {
+    margin: 0;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-panel-2) transparent;
   }
 }
