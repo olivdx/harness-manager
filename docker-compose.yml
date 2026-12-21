@@ -1,231 +1,73 @@
-# Langfuse v3 self-hosted stack (latest) for harness-manager.
+# Central harness stack: postgres + one-shot migrate + read-only api + dashboard.
+# The MCP server runs on the host (stdio) and connects to postgres on 127.0.0.1:5434.
 #
-#   docker compose up -d
-#   open http://localhost:3001     # (3000 is reserved for the harness-manager dashboard)
-#   login: admin@harness.local / changeme   (created on first boot)
+#   docker compose up -d --build
 #
-# On first boot the LANGFUSE_INIT_* vars below auto-create an org, project, user,
-# and API keys. The seeded keys are already wired here — copy them into your .env:
-#   LANGFUSE_HOST=http://localhost:3001
-#   LANGFUSE_PUBLIC_KEY=pk-lf-00000000-0000-0000-0000-000000000000
-#   LANGFUSE_SECRET_KEY=sk-lf-00000000-0000-0000-0000-000000000000
-#
-# These are LOCAL-DEV defaults. Before exposing this anywhere, rotate every secret
-# marked "# CHANGEME" (generate with: openssl rand -hex 32) and change the init keys.
-
-# Shared env for both langfuse-web and langfuse-worker (x- keys are ignored by compose).
-x-langfuse-env: &langfuse-env
-  # --- core / auth ---
-  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
-  SALT: "mysalt" # CHANGEME
-  ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000" # CHANGEME: openssl rand -hex 32
-  TELEMETRY_ENABLED: "true"
-  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
-  # --- clickhouse ---
-  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
-  CLICKHOUSE_URL: http://clickhouse:8123
-  CLICKHOUSE_USER: clickhouse
-  CLICKHOUSE_PASSWORD: clickhouse # CHANGEME
-  CLICKHOUSE_CLUSTER_ENABLED: "false"
-  # --- redis ---
-  REDIS_HOST: redis
-  REDIS_PORT: "6379"
-  REDIS_AUTH: myredissecret # CHANGEME
-  REDIS_TLS_ENABLED: "false"
-  # --- S3 / blob storage (MinIO) ---
-  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
-  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
-  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
-  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: miniosecret # CHANGEME
-  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
-  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
-  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: "events/"
-  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
-  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
-  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
-  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: miniosecret # CHANGEME
-  # external endpoint = what the browser uses for media links (host-published MinIO port)
-  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9090
-  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
-  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: "media/"
+# Credentials come from .env (HARNESS_PG_USER / HARNESS_PG_PASSWORD / HARNESS_PG_DB, default
+# harness). Postgres reads them only when it initialises an empty volume: set them before the
+# first `up`. (A password with URL-reserved characters must be percent-encoded for this URL.)
+x-harness-db-url: &db-url postgresql://${HARNESS_PG_USER:-harness}:${HARNESS_PG_PASSWORD:-harness}@harness-postgres:5432/${HARNESS_PG_DB:-harness}
 
 services:
-  langfuse-web:
-    image: docker.io/langfuse/langfuse:3
+  harness-postgres:
+    image: postgres:17
     restart: unless-stopped
-    depends_on:
-      postgres: { condition: service_healthy }
-      minio: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      clickhouse: { condition: service_healthy }
-    ports:
-      - "3001:3000" # host 3001 -> avoid clashing with harness-manager web (3000)
     environment:
-      <<: *langfuse-env
-      # --- web-only: auth (NEXTAUTH_URL must match the URL you open in the browser) ---
-      NEXTAUTH_URL: http://localhost:3001
-      NEXTAUTH_SECRET: "mysecret" # CHANGEME: openssl rand -hex 32
-      # --- web-only: first-boot auto-provisioning (org + project + user + API keys) ---
-      LANGFUSE_INIT_ORG_ID: harness
-      LANGFUSE_INIT_ORG_NAME: Harness
-      LANGFUSE_INIT_PROJECT_ID: harness-manager
-      LANGFUSE_INIT_PROJECT_NAME: harness-manager
-      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-00000000-0000-0000-0000-000000000000 # CHANGEME
-      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-00000000-0000-0000-0000-000000000000 # CHANGEME
-      LANGFUSE_INIT_USER_EMAIL: admin@harness.local
-      LANGFUSE_INIT_USER_NAME: Admin
-      LANGFUSE_INIT_USER_PASSWORD: changeme # CHANGEME
-
-  langfuse-worker:
-    image: docker.io/langfuse/langfuse-worker:3
-    restart: unless-stopped
-    depends_on:
-      postgres: { condition: service_healthy }
-      minio: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      clickhouse: { condition: service_healthy }
-    ports:
-      - "127.0.0.1:3030:3030"
-    environment:
-      <<: *langfuse-env
-
-  postgres:
-    image: docker.io/postgres:17
-    restart: unless-stopped
+      POSTGRES_USER: ${HARNESS_PG_USER:-harness}
+      POSTGRES_PASSWORD: ${HARNESS_PG_PASSWORD:-harness}
+      POSTGRES_DB: ${HARNESS_PG_DB:-harness}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${HARNESS_PG_USER:-harness}"]
       interval: 3s
       timeout: 3s
-      retries: 10
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres # CHANGEME
-      POSTGRES_DB: postgres
+      retries: 20
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
-      - langfuse_postgres_data:/var/lib/postgresql/data
+      - harness_pg_data:/var/lib/postgresql/data
 
-  clickhouse:
-    image: docker.io/clickhouse/clickhouse-server
-    restart: unless-stopped
-    user: "101:101"
-    environment:
-      CLICKHOUSE_DB: default
-      CLICKHOUSE_USER: clickhouse
-      CLICKHOUSE_PASSWORD: clickhouse # CHANGEME (must match CLICKHOUSE_PASSWORD above)
-    healthcheck:
-      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 1s
-    ports:
-      - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9000:9000"
-    volumes:
-      - langfuse_clickhouse_data:/var/lib/clickhouse
-      - langfuse_clickhouse_logs:/var/log/clickhouse-server
-
-  minio:
-    image: docker.io/minio/minio
-    restart: unless-stopped
-    entrypoint: sh
-    # auto-create the "langfuse" bucket on startup
-    command: -c 'mkdir -p /data/langfuse && minio server /data --console-address ":9001"'
-    environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: miniosecret # CHANGEME (must match LANGFUSE_S3_*_SECRET_ACCESS_KEY above)
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    ports:
-      - "9090:9000" # S3 API
-      - "127.0.0.1:9091:9001" # MinIO console
-    volumes:
-      - langfuse_minio_data:/data
-
-  redis:
-    image: docker.io/redis:7
-    restart: unless-stopped
-    command: --requirepass myredissecret # CHANGEME (must match REDIS_AUTH above)
-    healthcheck:
-      test: ["CMD", "redis-cli", "AUTH", "myredissecret", "ping"]
-      interval: 3s
-      timeout: 10s
-      retries: 10
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - langfuse_redis_data:/data
-
-  # ---------------------------------------------------------------------------
-  # harness-manager app: shared image, one central SQLite index on a volume.
-  # ---------------------------------------------------------------------------
-
-  # One-shot: create / sync the SQLite schema before api & mcp start.
   harness-migrate:
-    build: .
     image: harness-manager:local
-    command: ["pnpm", "exec", "prisma", "db", "push"]
+    build: .
+    # Binaries are called directly: the runtime never needs to download pnpm.
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
     environment:
-      HARNESS_DB_URL: file:/data/dev.db
-    volumes:
-      - harness_db:/data
+      HARNESS_DATABASE_URL: *db-url
+    depends_on:
+      harness-postgres:
+        condition: service_healthy
+    restart: "no"
 
   harness-api:
     image: harness-manager:local
+    build: .
+    command: ["node", "--import", "tsx", "packages/api/src/index.ts"]
     restart: unless-stopped
-    depends_on:
-      harness-migrate: { condition: service_completed_successfully }
-    command: ["pnpm", "exec", "tsx", "packages/api/src/index.ts"]
     environment:
-      HOST: 0.0.0.0 # reachable by web/mcp on the compose network
+      HARNESS_DATABASE_URL: *db-url
+      HOST: 0.0.0.0
       PORT: "4000"
-      HARNESS_DB_URL: file:/data/dev.db
     ports:
-      - "4000:4000"
-    volumes:
-      - harness_db:/data
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      harness-migrate:
+        condition: service_completed_successfully
 
   harness-web:
     image: harness-manager:local
+    build: .
+    working_dir: /app/packages/web
+    command: ["node_modules/.bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]
     restart: unless-stopped
+    environment:
+      HARNESS_API_BASE: http://harness-api:4000
+    ports:
+      - "127.0.0.1:3000:3000"
     depends_on:
       - harness-api
-    command: ["pnpm", "--filter", "@harness/web", "start"]
-    environment:
-      HARNESS_API_BASE: http://harness-api:4000 # server-side fetch over the network
-    ports:
-      - "3000:3000"
-
-  # MCP exposed over Streamable HTTP. Agents connect to http://localhost:8765/mcp.
-  # repoPath is a logical key (e.g. /projects/socmint); all state lives in harness_db.
-  harness-mcp:
-    image: harness-manager:local
-    restart: unless-stopped
-    depends_on:
-      harness-migrate: { condition: service_completed_successfully }
-    command: ["node", "packages/mcp/dist/harness-http.mjs"]
-    environment:
-      HOST: 0.0.0.0
-      PORT: "8765"
-      HARNESS_DB_URL: file:/data/dev.db
-      # Langfuse: keys interpolated from .env; host points at the in-cluster service.
-      LANGFUSE_HOST: http://langfuse-web:3000
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-    ports:
-      - "8765:8765"
-    volumes:
-      - harness_db:/data
 
 volumes:
-  langfuse_postgres_data:
-  langfuse_clickhouse_data:
-  langfuse_clickhouse_logs:
-  langfuse_minio_data:
-  langfuse_redis_data:
-  harness_db:
+  harness_pg_data:
+    # Pinned to the name the volume already has, so a checkout in another folder (another compose
+    # project name) reuses this data instead of starting an empty database.
+    name: harness-manager_harness_pg_data

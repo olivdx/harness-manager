@@ -9,9 +9,11 @@
   },
   "dependencies": {
     "@harness/core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@prisma/adapter-pg": "7.8.0",
+    "@prisma/client": "7.8.0",
     "dotenv": "^16.4.7",
-    "langfuse": "^3.30.0",
+    "pg": "^8.13.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {

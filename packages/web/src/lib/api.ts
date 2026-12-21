@@ -1,41 +1,331 @@
-const BASE = process.env.HARNESS_API_BASE ?? "http://127.0.0.1:4000";
+// Typed client for the read-only Harness API (packages/api), which serves core's read model
+// (packages/core/src/services/read.ts). Types mirror it with dates as ISO strings.
+//
+// Rule for pages and layouts: anything that calls these fetchers must be rendered per request,
+// so declare `export const dynamic = "force-dynamic"` in that page or layout.
 
-export interface Repo {
+/** Read per call (never inlined at build time) so the container's runtime HARNESS_API_BASE applies. */
+export function apiBase(): string {
+  return process.env.HARNESS_API_BASE ?? "http://127.0.0.1:4000";
+}
+
+/** ISO-8601 timestamp, as the API serialises a Date. */
+export type IsoDate = string;
+
+export type RepoStatus = "initializing" | "ready";
+export type FeatureState = "not_started" | "active" | "blocked" | "passing" | "merged";
+export type SessionStatus = "open" | "clean" | "unclean" | "abandoned";
+export type RunKind = "feature" | "check" | "setup";
+export type RunStatus = "queued" | "running" | "passed" | "failed" | "timed_out" | "error";
+export type EventKind = "tool_call" | "state_change" | "run";
+export type DocKind = "spec" | "plan" | "topic" | "note";
+/** An open session's status; a claim with no open session is `paused` (handed off with a note) or `orphaned`. */
+export type LiveStatus = "working" | "running_check" | "quiet" | "paused" | "orphaned";
+
+export interface CheckCommand {
+  name: string;
+  command: string;
+  timeoutSec: number;
+  exclusive: boolean;
+}
+
+export interface RepoSummary {
   id: string;
   name: string;
-  path: string;
-  description?: string | null;
-  hardConstraints?: string;
-  langfuseProjectId?: string | null;
-  indexedAt?: string | null;
+  description: string | null;
+  status: RepoStatus;
+  localPath: string;
+  tasksDone: number;
+  tasksTotal: number;
+  agentsLive: number;
+  runsActive: number;
+  readyToMerge: number;
+  uncleanSessions: number;
+  lastActivityAt: IsoDate | null;
 }
-export interface FeatureRow { id: string; featureId: string; behavior: string; verification: string; state: string; evidence?: string | null }
-export interface DecisionRow { id: string; decisionId: string; date: string; title: string; rationale: string; rejected?: string | null }
-export interface SessionRow { id: string; langfuseTraceId?: string | null; startedAt: string; endedAt?: string | null; summary?: string | null }
-export interface AgentRow {
+
+export interface RepoDetail extends RepoSummary {
+  rootCommit: string;
+  remoteUrl: string | null;
+  mainBranch: string | null;
+  setupCommand: string | null;
+  shell: string | null;
+  hardConstraints: string[];
+  checkCommands: CheckCommand[];
+  queue: Record<FeatureState, number>;
+  createdAt: IsoDate;
+  updatedAt: IsoDate;
+}
+
+export interface LiveAgent {
+  sessionId: string | null;
+  repoId: string;
+  repoName: string;
+  worktreePath: string;
+  branch: string | null;
+  status: LiveStatus;
+  claim: { key: string; behavior: string; state: FeatureState } | null;
+  /** The claim's handoff note; set only on a `paused` row. */
+  pauseNote: string | null;
+  lastEvent: { name: string; at: IsoDate; ok: boolean } | null;
+  startedAt: IsoDate | null;
+}
+
+export interface LiveRun {
   id: string;
-  agentId: string;
+  repoId: string;
+  worktreePath: string;
+  kind: RunKind;
+  command: string;
+  status: "queued" | "running";
+  elapsedMs: number;
+  featureKey: string | null;
+}
+
+export interface LiveData {
+  agents: LiveAgent[];
+  runs: LiveRun[];
+  /** Tasks ready to merge (`passing`): the total, and per repo id (repos with none are left out). */
+  readyToMerge: { total: number; byRepo: Record<string, number> };
+}
+
+export interface DiffStat {
+  files: number;
+  insertions: number;
+  deletions: number;
+}
+
+export interface FeatureRow {
+  id: string;
+  key: string;
+  behavior: string;
+  verification: string;
+  state: FeatureState;
+  dependsOn: string[];
+  claimWorktree: string | null;
+  claimBranch: string | null;
+  pauseNote: string | null;
+  blockedReason: string | null;
+  stale: boolean;
+  regressed: boolean;
+  verificationEdited: boolean;
+  mergedAt: IsoDate | null;
+  lastRun: { id: string; status: RunStatus; durationMs: number | null; finishedAt: IsoDate | null } | null;
+  passedRun: { id: string; commitSha: string; branch: string; diffStat: DiffStat | null } | null;
+}
+
+export interface RunStatDay {
+  /** UTC day, YYYY-MM-DD. */
+  date: string;
+  passed: number;
+  failed: number;
+}
+
+export interface RepoNotes {
+  knownIssues: string[];
+  nextSteps: string[];
+  updatedAt: IsoDate | null;
+}
+
+// The rows below are Prisma models sent as-is. JSON columns are typed `unknown`: the API
+// passes them through unvalidated, so narrow them before use.
+
+/** A JSON column that core writes as a string[] (agent tools, doc feature keys); anything else → []. */
+export function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+export interface Decision {
+  id: string;
+  repoId: string;
+  key: string;
+  date: string;
+  title: string;
+  rationale: string;
+  rejected: string | null;
+  constraints: string | null;
+  createdAt: IsoDate;
+}
+
+export interface Agent {
+  id: string;
+  repoId: string;
+  key: string;
   role: string;
-  model?: string | null;
-  tools?: string | null;
+  model: string | null;
+  /** JSON; core writes a string[]. */
+  tools: unknown;
   instructions: string;
 }
 
-export function parseJsonArray(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try { return JSON.parse(raw) as string[]; } catch { return []; }
+export interface DocListItem {
+  id: string;
+  repoId: string;
+  kind: DocKind;
+  slug: string;
+  title: string;
+  trigger: string | null;
+  /** JSON; core writes a string[] of feature keys. */
+  featureKeys: unknown;
+  createdAt: IsoDate;
+  updatedAt: IsoDate;
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { cache: "no-store" } as RequestInit & { cache?: "default" | "no-store" | "reload" | "no-cache" | "force-cache" | "only-if-cached" });
-  if (!res.ok) throw new Error(`GET ${path} -> ${res.status}`);
-  return res.json() as Promise<T>;
+export interface Doc extends DocListItem {
+  /** Markdown. */
+  body: string;
 }
 
-export const listRepos = () => get<Repo[]>("/repos");
-export const repo = (id: string) => get<Repo>(`/repos/${id}`);
-export const repoContext = (id: string) => get<unknown>(`/repos/${id}/context`);
-export const repoFeatures = (id: string) => get<FeatureRow[]>(`/repos/${id}/features`);
-export const repoDecisions = (id: string) => get<DecisionRow[]>(`/repos/${id}/decisions`);
-export const repoSessions = (id: string) => get<SessionRow[]>(`/repos/${id}/sessions`);
-export const repoAgents = (id: string) => get<AgentRow[]>(`/repos/${id}/agents`);
+export interface Session {
+  id: string;
+  repoId: string;
+  worktreePath: string;
+  status: SessionStatus;
+  branch: string;
+  startCommit: string;
+  endCommit: string | null;
+  pid: number;
+  lastSeenAt: IsoDate;
+  startedAt: IsoDate;
+  endedAt: IsoDate | null;
+  summary: string | null;
+  /** JSON; core writes { completed, nextSteps, knownIssues, testStatus }. */
+  notes: unknown;
+  /** JSON; core writes { issues: Array<{ check, error, why, fix }>, runIds }. */
+  handoffReport: unknown;
+  forceReason: string | null;
+}
+
+export interface SessionEvent {
+  id: string;
+  sessionId: string;
+  at: IsoDate;
+  kind: EventKind;
+  name: string;
+  input: unknown;
+  output: unknown;
+  ok: boolean;
+  durationMs: number | null;
+}
+
+export interface SessionDetail extends Session {
+  events: SessionEvent[];
+}
+
+export interface RunDetail {
+  id: string;
+  repoId: string;
+  sessionId: string | null;
+  featureId: string | null;
+  featureKey: string | null;
+  kind: RunKind;
+  status: RunStatus;
+  command: string;
+  cwd: string;
+  shell: string | null;
+  exclusive: boolean;
+  pid: number | null;
+  exitCode: number | null;
+  durationMs: number | null;
+  stdoutTail: string;
+  stderrTail: string;
+  branch: string;
+  commitSha: string;
+  dirty: boolean;
+  mergeBase: string | null;
+  /** JSON; core writes a DiffStat. */
+  diffStat: unknown;
+  queuedAt: IsoDate;
+  startedAt: IsoDate | null;
+  finishedAt: IsoDate | null;
+}
+
+export interface TimelineEntry {
+  at: IsoDate;
+  kind: "state_change" | "run";
+  label: string;
+  runId?: string;
+}
+
+/** How long one API call may take, body included, before it counts as unreachable. */
+export const API_TIMEOUT_MS = 10_000;
+
+/** The API could not be reached at all (refused, DNS, reset, no answer within API_TIMEOUT_MS…). */
+export class ApiUnreachableError extends Error {
+  readonly url: string;
+  constructor(url: string, options?: { cause?: unknown }) {
+    super(`API unreachable at ${url}`, options);
+    this.name = "ApiUnreachableError";
+    this.url = url;
+  }
+}
+
+/** The API answered with a non-2xx status; `message` is the body's `error` when present. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly url: string;
+  constructor(status: number, url: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.url = url;
+  }
+}
+
+async function errorMessage(res: Response): Promise<string> {
+  try {
+    const body: unknown = await res.json();
+    const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
+    if (typeof error === "string" && error.length > 0) return error;
+  } catch {
+    // not JSON; fall through
+  }
+  return `HTTP ${res.status}`;
+}
+
+export async function get<T>(path: string): Promise<T> {
+  const url = `${apiBase()}${path}`;
+  // A hung API must not hang the page: after the timeout the page shows the inline ApiNotice.
+  const signal = AbortSignal.timeout(API_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: "no-store", signal });
+  } catch (cause) {
+    throw new ApiUnreachableError(url, { cause });
+  }
+  if (!res.ok) throw new ApiError(res.status, url, await errorMessage(res));
+  try {
+    return (await res.json()) as T;
+  } catch (cause) {
+    // The timeout also covers the body: a stalled body is "unreachable", not a crash.
+    if (signal.aborted) throw new ApiUnreachableError(url, { cause });
+    throw cause;
+  }
+}
+
+/** Like `get`, but a 404 means "no such item" and yields null. */
+async function getOrNull<T>(path: string): Promise<T | null> {
+  try {
+    return await get<T>(path);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+const seg = encodeURIComponent;
+
+export const listRepos = () => get<RepoSummary[]>("/repos");
+export const repo = (id: string) => getOrNull<RepoDetail>(`/repos/${seg(id)}`);
+export const live = (repoId?: string) => get<LiveData>(repoId ? `/repos/${seg(repoId)}/live` : "/live");
+export const features = (id: string) => get<FeatureRow[]>(`/repos/${seg(id)}/features`);
+export const runStats = (id: string, days: 14 | 30) => get<RunStatDay[]>(`/repos/${seg(id)}/stats/runs?days=${days}`);
+export const notes = (id: string) => get<RepoNotes>(`/repos/${seg(id)}/notes`);
+export const decisions = (id: string) => get<Decision[]>(`/repos/${seg(id)}/decisions`);
+export const agents = (id: string) => get<Agent[]>(`/repos/${seg(id)}/agents`);
+export const docs = (id: string) => get<DocListItem[]>(`/repos/${seg(id)}/docs`);
+export const doc = (id: string, slug: string) => getOrNull<Doc>(`/repos/${seg(id)}/docs/${seg(slug)}`);
+export const sessions = (id: string) => get<Session[]>(`/repos/${seg(id)}/sessions`);
+export const session = (id: string) => getOrNull<SessionDetail>(`/sessions/${seg(id)}`);
+export const run = (id: string) => getOrNull<RunDetail>(`/runs/${seg(id)}`);
+export const featureTimeline = (featureId: string) => get<TimelineEntry[]>(`/features/${seg(featureId)}/timeline`);

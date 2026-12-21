@@ -1,16 +1,18 @@
-# Host build artifacts / caches — rebuilt inside the image (and host node_modules
-# would carry the wrong native ABI for better-sqlite3).
-node_modules
+# Rebuilt inside the image; host artifacts would carry the wrong platform.
 **/node_modules
+**/.next
 **/dist
-packages/web/.next
+**/.smoke-dist
 .nx
 .git
-terminals
 
-# Never bake a local SQLite index into the image; it lives on a volume.
+# Secrets and local data: never bake into an image.
+.env
+.env.*
 prisma/dev.db
 prisma/*.db
+backups/
 
-# Local secrets — provided at runtime via compose env / volumes.
-.env
+# Working notes
+.superpowers/
+terminals

@@ -1,0 +1,348 @@
+import { HarnessError } from "../errors.js";
+import type { Repo, RunKind, RunStatus, VerificationRun } from "../generated/prisma/client.js";
+import { currentBranch, headOf, isDirty } from "../git/inspect.js";
+import type { HarnessDeps } from "../harness.js";
+import { execCommand, lastLines, type ExecResult } from "../runner/exec.js";
+import { acquireSlot, type Slot } from "../runner/queue.js";
+import { recordEvent } from "./events.js";
+import { isPidAlive } from "./liveness.js";
+
+export interface RunView {
+  id: string;
+  kind: RunKind;
+  status: RunStatus;
+  command: string;
+  exitCode: number | null;
+  durationMs: number | null;
+  /** Last 100 lines of stdout, then stderr. */
+  tail: string;
+  branch: string;
+  commitSha: string;
+  dirty: boolean;
+}
+
+export interface StartRunRequest {
+  repo: Repo;
+  sessionId: string | null;
+  worktreePath: string;
+  kind: RunKind;
+  command: string;
+  timeoutSec: number;
+  exclusive: boolean;
+  featureId?: string;
+  onFinished?: (run: VerificationRun) => Promise<void>;
+}
+
+const TERMINAL: RunStatus[] = ["passed", "failed", "timed_out", "error"];
+const ACTIVE: RunStatus[] = ["queued", "running"];
+const POLL_MS = 250;
+const MAX_EVENT_NAME = 200;
+const SHUTDOWN_WAIT_MS = 5000;
+const MARK_ERROR_RETRY_MS = [0, 250, 1000];
+const EXITING = "harness process exiting";
+const LOST = "harness: run lost by its own process (no execution in flight; the database connection was probably interrupted)";
+
+/**
+ * Runs this process is executing, across every RunService instance: a row owned by this pid that is
+ * queued/running but not in here can never finish, so it is marked `error` instead of staying open.
+ */
+const PROCESS_IN_FLIGHT = new Set<string>();
+/** start() calls between creating their row and registering it; while > 0, own rows are not judged lost. */
+let pendingStarts = 0;
+
+function sleep(ms: number): { promise: Promise<void>; cancel(): void } {
+  let timer: NodeJS.Timeout | undefined;
+  const promise = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return { promise, cancel: () => clearTimeout(timer) };
+}
+
+function toView(r: VerificationRun): RunView {
+  return {
+    id: r.id,
+    kind: r.kind,
+    status: r.status,
+    command: r.command,
+    exitCode: r.exitCode,
+    durationMs: r.durationMs,
+    tail: lastLines(r.stdoutTail + (r.stderrTail ? "\n" + r.stderrTail : ""), 100),
+    branch: r.branch,
+    commitSha: r.commitSha,
+    dirty: r.dirty,
+  };
+}
+
+function appendNote(tail: string, note: string): string {
+  return tail ? `${tail}\n${note}` : note;
+}
+
+export class RunService {
+  private readonly inflight = new Map<string, Promise<void>>();
+  private readonly aborts = new Map<string, AbortController>();
+  private shuttingDown = false;
+
+  constructor(private readonly deps: HarnessDeps) {}
+
+  static timeoutFor(featureOrCheck: { timeoutSec?: number | null }): number {
+    return featureOrCheck.timeoutSec ?? 600;
+  }
+
+  async start(req: StartRunRequest): Promise<string> {
+    const { prisma, pid, now } = this.deps;
+    const cwd = req.worktreePath;
+    const [branch, commitSha, dirty] = await Promise.all([currentBranch(cwd), headOf(cwd), isDirty(cwd)]);
+    pendingStarts++;
+    let id: string;
+    try {
+      const row = await prisma.verificationRun.create({
+        data: {
+          repoId: req.repo.id,
+          sessionId: req.sessionId,
+          featureId: req.featureId,
+          kind: req.kind,
+          status: "queued",
+          command: req.command,
+          cwd,
+          shell: req.repo.shell,
+          exclusive: req.exclusive,
+          pid,
+          branch: branch ?? "HEAD",
+          commitSha,
+          dirty,
+          queuedAt: now(),
+        },
+      });
+      id = row.id;
+      PROCESS_IN_FLIGHT.add(id);
+    } finally {
+      pendingStarts--;
+    }
+    const abort = new AbortController();
+    if (this.shuttingDown) abort.abort();
+    this.aborts.set(id, abort);
+    const p = this.execute(id, req, abort.signal).finally(() => {
+      this.inflight.delete(id);
+      this.aborts.delete(id);
+      PROCESS_IN_FLIGHT.delete(id);
+    });
+    this.inflight.set(id, p);
+    return id;
+  }
+
+  async runToCompletion(req: StartRunRequest): Promise<VerificationRun> {
+    const id = await this.start(req);
+    await this.inflight.get(id);
+    return this.reconcile(await this.row(id));
+  }
+
+  async wait(runId: string, waitSec: number): Promise<RunView> {
+    const own = this.inflight.get(runId);
+    if (own) {
+      const t = sleep(waitSec * 1000);
+      try {
+        await Promise.race([own, t.promise]);
+      } finally {
+        t.cancel();
+      }
+      return this.get(runId);
+    }
+    const deadline = Date.now() + waitSec * 1000;
+    for (;;) {
+      const r = await this.reconcile(await this.row(runId));
+      if (TERMINAL.includes(r.status) || Date.now() >= deadline) return toView(r);
+      const t = sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
+      await t.promise;
+    }
+  }
+
+  async get(runId: string): Promise<RunView> {
+    return toView(await this.reconcile(await this.row(runId)));
+  }
+
+  /**
+   * Marks runs that can never finish as `error`: rows of dead processes, and rows of this process with
+   * no execution in flight (e.g. a Postgres restart killed the slot connection and the final write).
+   */
+  async sweepOrphans(isAlive: (pid: number) => boolean = isPidAlive): Promise<number> {
+    const { prisma, pid, now } = this.deps;
+    const rows = await prisma.verificationRun.findMany({
+      where: { status: { in: ACTIVE }, pid: { not: null } },
+    });
+    let n = 0;
+    for (const r of rows) {
+      if (r.pid === null) continue;
+      let note: string;
+      if (r.pid === pid) {
+        if (!this.isLost(r)) continue;
+        note = LOST;
+      } else {
+        if (isAlive(r.pid)) continue;
+        note = `harness: owning process ${r.pid} exited`;
+      }
+      const res = await prisma.verificationRun.updateMany({
+        where: { id: r.id, status: { in: ACTIVE } },
+        data: { status: "error", finishedAt: now(), stderrTail: appendNote(r.stderrTail, note) },
+      });
+      n += res.count;
+    }
+    return n;
+  }
+
+  /**
+   * Stops every run this service is executing: aborts it (the command's process tree is killed, a
+   * queued run stops waiting for its slot), marks the row `error` ("harness process exiting"),
+   * releases its slot, and waits up to ~5 s for the executions to settle. Runs started afterwards
+   * fail at once. Call it before the process exits. A hard crash still orphans the commands'
+   * processes: there is no Windows job object tying them to this process, so only the rows are
+   * cleaned up later (sweepOrphans).
+   */
+  async shutdown(timeoutMs = SHUTDOWN_WAIT_MS): Promise<void> {
+    this.shuttingDown = true;
+    const ids = [...this.inflight.keys()];
+    for (const a of this.aborts.values()) a.abort();
+    const t = sleep(timeoutMs);
+    try {
+      await Promise.race([Promise.allSettled([...this.inflight.values()]), t.promise]);
+    } finally {
+      t.cancel();
+    }
+    if (ids.length === 0) return;
+    // Executions that did not settle in time: close their rows anyway.
+    await this.deps.prisma.verificationRun
+      .updateMany({
+        where: { id: { in: ids }, status: { in: ACTIVE } },
+        data: { status: "error", finishedAt: this.deps.now(), stderrTail: `harness: ${EXITING}` },
+      })
+      .catch(() => undefined);
+  }
+
+  private isLost(r: VerificationRun): boolean {
+    return r.pid === this.deps.pid && ACTIVE.includes(r.status) && !PROCESS_IN_FLIGHT.has(r.id) && pendingStarts === 0;
+  }
+
+  /** Returns the row, first closing it as `error` when it is this process's and can never finish. */
+  private async reconcile(r: VerificationRun): Promise<VerificationRun> {
+    if (!this.isLost(r)) return r;
+    await this.deps.prisma.verificationRun.updateMany({
+      where: { id: r.id, status: { in: ACTIVE } },
+      data: { status: "error", finishedAt: this.deps.now(), stderrTail: appendNote(r.stderrTail, LOST) },
+    });
+    return this.row(r.id);
+  }
+
+  private async row(runId: string): Promise<VerificationRun> {
+    const r = await this.deps.prisma.verificationRun.findUnique({ where: { id: runId } });
+    if (!r) throw new HarnessError({
+      code: "NOT_FOUND",
+      error: `run ${runId} not found`,
+      why: "no verification run with this id exists",
+      fix: "use a runId returned by a verify/check/setup call",
+    });
+    return r;
+  }
+
+  /** Never rejects. */
+  private async execute(runId: string, req: StartRunRequest, signal: AbortSignal): Promise<void> {
+    const { prisma, databaseUrl, maxParallelRuns, now } = this.deps;
+    let slot: Slot | undefined;
+    let final: VerificationRun | null = null;
+    try {
+      try {
+        slot = await acquireSlot(databaseUrl, {
+          repoId: req.repo.id,
+          worktreePath: req.worktreePath,
+          exclusive: req.exclusive,
+          maxParallel: maxParallelRuns,
+          signal,
+        });
+        let status: RunStatus;
+        let res: Partial<ExecResult> = {};
+        let errMsg = "";
+        if (signal.aborted) {
+          status = "error";
+          errMsg = `harness: ${EXITING}`;
+        } else {
+          await prisma.verificationRun.update({
+            where: { id: runId },
+            data: { status: "running", startedAt: now() },
+          });
+          try {
+            res = await execCommand({
+              command: req.command,
+              cwd: req.worktreePath,
+              shell: req.repo.shell,
+              timeoutSec: req.timeoutSec,
+              signal,
+            });
+            if (res.aborted) {
+              status = "error";
+              errMsg = appendNote(res.stderrTail ?? "", `harness: ${EXITING}`);
+            } else {
+              status = res.timedOut ? "timed_out" : res.exitCode === 0 ? "passed" : "failed";
+            }
+          } catch (e) {
+            status = "error";
+            errMsg = e instanceof Error ? e.message : String(e);
+          }
+        }
+        final = await prisma.verificationRun.update({
+          where: { id: runId },
+          data: {
+            status,
+            exitCode: res.exitCode ?? null,
+            durationMs: res.durationMs ?? null,
+            stdoutTail: res.stdoutTail ?? "",
+            stderrTail: status === "error" ? errMsg : (res.stderrTail ?? ""),
+            finishedAt: now(),
+          },
+        });
+      } catch (e) {
+        final = await this.markError(runId, signal.aborted ? EXITING : e);
+      } finally {
+        if (slot) await slot.release().catch(() => undefined);
+      }
+      if (!final) return;
+      let hookError: string | undefined;
+      if (req.onFinished) {
+        try {
+          await req.onFinished(final);
+        } catch (e) {
+          hookError = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (req.sessionId) {
+        const name = `${req.kind}: ${req.command}`;
+        await recordEvent(prisma, req.sessionId, {
+          kind: "run",
+          name: name.length > MAX_EVENT_NAME ? name.slice(0, MAX_EVENT_NAME - 1) + "…" : name,
+          ok: final.status === "passed",
+          durationMs: final.durationMs ?? undefined,
+          output: { runId, status: final.status, exitCode: final.exitCode, onFinishedError: hookError },
+        });
+      }
+    } catch {
+      // the in-flight promise must never reject
+    }
+  }
+
+  /** Retries briefly (the database may be coming back); null when it never succeeds. */
+  private async markError(runId: string, e: unknown): Promise<VerificationRun | null> {
+    for (const delay of MARK_ERROR_RETRY_MS) {
+      if (delay > 0) await sleep(delay).promise;
+      try {
+        return await this.deps.prisma.verificationRun.update({
+          where: { id: runId },
+          data: {
+            status: "error",
+            stderrTail: `harness: ${e instanceof Error ? e.message : String(e)}`,
+            finishedAt: this.deps.now(),
+          },
+        });
+      } catch {
+        // try again
+      }
+    }
+    return null;
+  }
+}

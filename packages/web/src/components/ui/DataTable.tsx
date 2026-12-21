@@ -1,0 +1,98 @@
+import { isValidElement, type ReactNode } from "react";
+import { cn } from "@/lib/cn";
+
+export interface Column<T> {
+  key: string;
+  header: string;
+  align?: "left" | "right";
+  render(row: T): ReactNode;
+  /** Clip to one line with an ellipsis; the cell's full text goes in its `title`. */
+  truncate?: boolean;
+}
+
+/** Plain text of a rendered cell, for the hover title of a truncated cell. */
+function textOf(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number" || typeof node === "bigint") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join(" ");
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
+  return "";
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/**
+ * Table in the dashboard style: a filled header band with Geist Mono uppercase headers,
+ * hairline row dividers. Renders `empty` in a full-width row when `rows` is empty.
+ * `rowKey` gives each row a stable React key (e.g. its id) so rows keep their DOM nodes when an
+ * auto-refresh reorders them; without it rows are keyed by index.
+ */
+export function DataTable<T>({
+  columns,
+  rows,
+  empty,
+  rowKey,
+}: {
+  columns: Array<Column<T>>;
+  rows: T[];
+  empty: ReactNode;
+  rowKey?: (row: T) => string;
+}) {
+  const right = (c: Column<T>) => c.align === "right";
+  return (
+    <table className="w-full border-separate border-spacing-0 text-sm">
+      <thead>
+        <tr>
+          {columns.map((c) => (
+            <th
+              key={c.key}
+              scope="col"
+              className={cn(
+                "whitespace-nowrap bg-panel-2 px-3 py-2 font-mono text-[11px] font-normal uppercase tracking-[0.08em] text-muted",
+                "first:rounded-l-lg last:rounded-r-lg",
+                right(c) ? "text-right" : "text-left",
+              )}
+            >
+              {c.header}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? (
+          <tr>
+            <td colSpan={columns.length} className="px-3 py-6 text-center text-muted">
+              {empty}
+            </td>
+          </tr>
+        ) : (
+          rows.map((row, i) => (
+            <tr key={rowKey ? rowKey(row) : i} className="group">
+              {columns.map((c) => {
+                const content = c.render(row);
+                return (
+                  <td
+                    key={c.key}
+                    className={cn(
+                      "h-12 border-b border-border px-3 align-middle text-fg group-last:border-b-0",
+                      right(c) ? "text-right tabular-nums" : "text-left",
+                      c.truncate ? "w-full max-w-0" : "whitespace-nowrap",
+                    )}
+                  >
+                    {c.truncate ? (
+                      <div className="truncate" title={oneLine(textOf(content))}>
+                        {content}
+                      </div>
+                    ) : (
+                      content
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))
+        )}
+      </tbody>
+    </table>
+  );
+}

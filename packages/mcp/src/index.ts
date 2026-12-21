@@ -1,35 +1,51 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { getPrisma, HarnessService } from "@harness/core";
-import { createTracer } from "./tracing.js";
-import { buildToolHandlers, registerTools } from "./server.js";
-import { resolveBaseDir, applyRuntimeEnv } from "./runtime.js";
+import { createHarness, getPrisma } from "@harness/core";
+import { loadRuntimeEnv, resolveInstallDir } from "./runtime.js";
+import { createMcpServer } from "./server.js";
 
-const log = (msg: string) => process.stderr.write(`[harness-mcp] ${msg}\n`);
-
+// stdout is the protocol channel: log to stderr only.
 async function main(): Promise<void> {
-  // Everything the server needs is derived from the workspace dir, so the MCP
-  // config only has to pass `--path <workspaceFolder>` (no env / cwd needed).
-  const baseDir = resolveBaseDir(process.argv.slice(2));
-  applyRuntimeEnv(baseDir);
+  const { databaseUrl, maxParallelRuns } = loadRuntimeEnv(resolveInstallDir(import.meta.url));
+  const prisma = getPrisma(databaseUrl);
+  const harness = createHarness({ prisma, databaseUrl, maxParallelRuns });
 
-  log(`starting… (base=${baseDir})`);
-  const langfuseOn = Boolean(process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY);
-  log(`db=${process.env.HARNESS_DB_URL} langfuse=${langfuseOn ? "on" : "off"}`);
+  const server = createMcpServer(harness);
+  const transport = new StdioServerTransport();
 
-  const service = new HarnessService(getPrisma());
-  const tracer = createTracer(process.env);
-  const handlers = buildToolHandlers(service, tracer);
+  let closing = false;
+  const shutdown = async (): Promise<void> => {
+    if (closing) return;
+    closing = true;
+    // The client gives us ~2 s after closing stdin before SIGTERM: release the sessions concurrently with
+    // stopping runs (harness.shutdown aborts them synchronously and then waits up to 5 s for them to settle).
+    const report = (what: string) => (e: unknown) =>
+      console.error(`harness-mcp: ${what} failed: ${e instanceof Error ? e.message : String(e)}`);
+    await Promise.allSettled([
+      harness.shutdown().catch(report("shutdown of runs")),
+      harness.sessions.abandonForPid(process.pid).catch(report("abandoning sessions")),
+    ]);
+    try {
+      await prisma.$disconnect();
+    } catch {
+      // best-effort
+    }
+    process.exit(0);
+  };
 
-  const server = new McpServer({ name: "harness-manager", version: "0.0.0" });
-  registerTools(server, handlers);
-  log(`${Object.keys(handlers).length} tools registered, connecting stdio…`);
+  transport.onclose = () => void shutdown();
+  process.stdin.once("end", () => void shutdown());
+  process.once("SIGTERM", () => void shutdown());
+  process.once("SIGINT", () => void shutdown());
+  process.stdout.on("error", () => void shutdown()); // EPIPE: the client is gone
+  await server.connect(transport);
 
-  await server.connect(new StdioServerTransport());
-  log("ready (stdio connected)");
+  // Startup orphan sweep runs in the background so the client is not kept waiting for the handshake.
+  void harness.runs.sweepOrphans().catch((e) => {
+    console.error(`harness-mcp: startup orphan sweep skipped: ${e instanceof Error ? e.message : String(e)}`);
+  });
 }
 
-main().catch((err) => {
-  process.stderr.write(`harness-mcp fatal: ${String(err)}\n`);
+main().catch((e) => {
+  console.error(`harness-mcp: fatal: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   process.exit(1);
 });

@@ -1,47 +1,134 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { execSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { getPrisma, HarnessService } from "@harness/core";
-import { createTracer } from "./tracing";
-import { buildToolHandlers } from "./server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createHarness, HARNESS_TOOL_NAMES, type Harness } from "@harness/core";
+import { createTestDb, type TestDb } from "@harness/core/testing";
+import { createMcpServer } from "./server.js";
+import { PROMPTS } from "./prompts.js";
 
-let workDir: string;
-let prisma: ReturnType<typeof getPrisma>;
-let handlers: ReturnType<typeof buildToolHandlers>;
-let repoPath: string;
+let db: TestDb;
+let harness: Harness;
+let client: Client;
 
 beforeAll(async () => {
-  workDir = await mkdtemp(join(tmpdir(), "hm-mcp-"));
-  const dbUrl = `file:${join(workDir, "test.db")}`;
-  execSync("pnpm exec prisma db push", { env: { ...process.env, HARNESS_DB_URL: dbUrl }, stdio: "ignore" });
-  prisma = getPrisma(dbUrl);
-  handlers = buildToolHandlers(new HarnessService(prisma), createTracer({}));
+  db = await createTestDb();
+  harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
+  const server = createMcpServer(harness);
+  client = new Client({ name: "c", version: "0" }, { capabilities: {} });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
 });
-afterAll(async () => { await prisma.$disconnect(); await rm(workDir, { recursive: true, force: true }); });
-beforeEach(() => { repoPath = `/projects/mcp-test-${Date.now()}`; });
 
-describe("MCP tool handlers", () => {
-  it("harness_init then harness_get_context returns overview text", async () => {
-    await handlers.harness_init({ repoPath, name: "demo", hardConstraints: [] });
-    const ctx = await handlers.harness_get_context({ repoPath });
-    expect(ctx.isError).toBeFalsy();
-    expect(JSON.stringify(ctx.content)).toContain("demo");
+afterAll(async () => {
+  await client.close();
+  await harness.shutdown();
+  await db.dispose();
+});
+
+const promptText = async (name: string, args?: Record<string, string>) => {
+  const r = await client.getPrompt({ name, arguments: args });
+  return r.messages.map((m) => (m.content.type === "text" ? m.content.text : "")).join("\n");
+};
+
+describe("createMcpServer", () => {
+  it("instructions carry the operating rules", () => {
+    const text = client.getInstructions() ?? "";
+    expect(text).toContain("harness_get_context");
+    expect(text).toContain("Co-authored-by");
   });
 
-  it("harness_set_feature_passing without evidence returns an agent-oriented error", async () => {
-    await handlers.harness_init({ repoPath, name: "demo", hardConstraints: [] });
-    await handlers.harness_update_feature({ repoPath, id: "F01", behavior: "a", verification: "t", state: "active" });
-    const res = await handlers.harness_set_feature_passing({ repoPath, id: "F01", evidence: "" });
-    expect(res.isError).toBe(true);
-    expect(JSON.stringify(res.content)).toMatch(/evidence/i);
+  it("lists the 22 tools", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([...HARNESS_TOOL_NAMES].sort());
   });
 
-  it("harness_update_feature surfaces WIP=1 warning in the result", async () => {
-    await handlers.harness_init({ repoPath, name: "demo", hardConstraints: [] });
-    await handlers.harness_update_feature({ repoPath, id: "F01", behavior: "a", verification: "t", state: "active" });
-    const res = await handlers.harness_update_feature({ repoPath, id: "F02", behavior: "b", verification: "t", state: "active" });
-    expect(JSON.stringify(res.content)).toMatch(/WIP/);
+  it("lists the 6 prompts", async () => {
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((p) => p.name).sort()).toEqual(
+      ["harness-dispatch", "harness-end", "harness-init", "harness-plan", "harness-start", "harness-worker"],
+    );
+  });
+
+  it("harness-dispatch renders maxWorkers, the worker prompt and ready listing; never merges", async () => {
+    const t = await promptText("harness-dispatch", { maxWorkers: "5" });
+    expect(t).toContain("up to 5 workers");
+    expect(t).toContain("harness-worker");
+    expect(t).toContain("harness_list_features");
+    expect(t).toMatch(/never merge/i);
+    expect(await promptText("harness-dispatch")).toContain("up to 3 workers");
+    expect(await promptText("harness-dispatch", { maxWorkers: "abc" })).toContain("up to 3 workers");
+  });
+
+  it("harness-worker names the worker loop tools", async () => {
+    const t = await promptText("harness-worker");
+    for (const n of ["harness_get_context", "harness_claim_task", "harness_verify_feature", "harness_handoff"]) expect(t).toContain(n);
+  });
+
+  it("harness-plan substitutes the goal", async () => {
+    expect(await promptText("harness-plan", { goal: "ship billing" })).toContain("ship billing");
+  });
+
+  it("harness-plan works without a goal (M3)", async () => {
+    expect(await promptText("harness-plan", {})).toContain("ask the user for the goal");
+    expect(await promptText("harness-plan")).toContain("ask the user for the goal");
+  });
+
+  it("every worktree prompt says to pass repoRoot on every call (I1)", async () => {
+    for (const n of ["harness-worker", "harness-start", "harness-end", "harness-plan", "harness-dispatch"]) {
+      expect(await promptText(n), n).toContain("on EVERY harness call");
+    }
+  });
+
+  it("worker and end prompts have an exit when the task cannot pass (I2)", async () => {
+    for (const n of ["harness-worker", "harness-end"]) {
+      const t = await promptText(n);
+      expect(t, n).toContain("harness_release_task");
+      expect(t, n).toContain('to: "blocked"');
+      expect(t, n).toContain("pauseNote");
+    }
+    expect(await promptText("harness-dispatch")).toContain("harness_release_task");
+  });
+
+  it("prompts that open a session hand it off (M13), except harness-start", async () => {
+    for (const n of ["harness-init", "harness-plan", "harness-dispatch", "harness-worker"]) {
+      expect(await promptText(n), n).toContain("harness_handoff");
+    }
+    expect(await promptText("harness-init")).toMatch(/harness_handoff/);
+    expect(await promptText("harness-start")).not.toContain("harness_handoff");
+  });
+
+  it("every harness_* token in prompts is a real tool", () => {
+    const known = new Set<string>(HARNESS_TOOL_NAMES);
+    for (const p of PROMPTS) {
+      for (const t of p.render({ goal: "g", maxWorkers: "3" }).match(/\bharness_[a-z_]+/g) ?? []) expect(known.has(t)).toBe(true);
+    }
+  });
+
+  it("an unknown extra key is rejected with the harness VALIDATION text naming the key", async () => {
+    const r = await client.callTool({ name: "harness_get_doc", arguments: { slug: "x", bogus: 1 } });
+    const text = (r.content as Array<{ text: string }>)[0]!.text;
+    expect(r.isError).toBe(true);
+    expect(text).toContain("ERROR: Invalid input for harness_get_doc");
+    expect(text).toContain("WHY:");
+    expect(text).toContain("bogus");
+    expect(text).toContain("FIX:");
+  });
+
+  it("a wrong type is rejected with the harness VALIDATION text", async () => {
+    const r = await client.callTool({ name: "harness_get_doc", arguments: { slug: 5 } });
+    const text = (r.content as Array<{ text: string }>)[0]!.text;
+    expect(r.isError).toBe(true);
+    expect(text).toContain("ERROR: Invalid input for harness_get_doc");
+    expect(text).toContain("slug");
+    expect(text).not.toContain("Input validation error");
+  });
+
+  it("tools/list still advertises properties and required fields", async () => {
+    const { tools } = await client.listTools();
+    const t = tools.find((x) => x.name === "harness_upsert_feature")!;
+    expect(Object.keys(t.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["key", "behavior", "verification"]));
+    expect(t.inputSchema.required?.length).toBeGreaterThan(0);
+    const get = tools.find((x) => x.name === "harness_get_doc")!;
+    expect(get.inputSchema.required).toContain("slug");
   });
 });

@@ -1,72 +1,52 @@
-import type { FastifyInstance } from "fastify";
-import { HarnessError, type HarnessService } from "@harness/core";
-import { getPrisma } from "@harness/core";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import type { Harness } from "@harness/core";
 
-type PrismaClient = ReturnType<typeof getPrisma>;
+type IdParams = { Params: { id: string } };
 
-export async function registerRepoRoutes(
-  app: FastifyInstance,
-  service: HarnessService,
-  prisma: PrismaClient,
-): Promise<void> {
-  app.get("/repos", async () => {
-    return prisma.repo.findMany({ orderBy: { name: "asc" } });
+export function registerRepoRoutes(app: FastifyInstance, harness: Harness): void {
+  const { read, prisma } = harness;
+
+  /** True when the repo exists; otherwise sends the 404 and returns false. */
+  async function repoExists(id: string, reply: FastifyReply): Promise<boolean> {
+    const r = await prisma.repo.findUnique({ where: { id }, select: { id: true } });
+    if (!r) void reply.code(404).send({ error: "repo not found" });
+    return r !== null;
+  }
+
+  /** A GET /repos/:id/<suffix> route that 404s for an unknown repo, else sends `load(id)`. */
+  function scoped(suffix: string, load: (id: string) => Promise<unknown>): void {
+    app.get<IdParams>(`/repos/:id${suffix}`, async (req, reply) => {
+      if (!(await repoExists(req.params.id, reply))) return reply;
+      return load(req.params.id);
+    });
+  }
+
+  app.get("/repos", async () => read.listRepos());
+
+  app.get<IdParams>("/repos/:id", async (req, reply) => {
+    const r = await read.repo(req.params.id);
+    return r ?? reply.code(404).send({ error: "repo not found" });
   });
 
-  app.post<{ Body: { path: string; name?: string; description?: string } }>("/repos", async (req, reply) => {
-    const { path, name, description } = req.body;
-    try {
-      await service.init(path, { name: name ?? path, description, hardConstraints: [] });
-    } catch (e) {
-      if (e instanceof HarnessError) return reply.code(400).send({ error: e.message });
-      throw e;
-    }
-    const repo = await prisma.repo.findUnique({ where: { path } });
-    return reply.code(201).send(repo);
+  scoped("/live", (id) => read.live(id));
+  scoped("/features", (id) => read.features(id));
+  scoped("/notes", (id) => read.notes(id));
+  scoped("/decisions", (id) => read.decisions(id));
+  scoped("/agents", (id) => read.agents(id));
+  scoped("/docs", (id) => read.docs(id));
+  scoped("/sessions", (id) => read.sessions(id));
+
+  app.get<IdParams & { Querystring: { days?: unknown } }>("/repos/:id/stats/runs", async (req, reply) => {
+    const raw = req.query.days;
+    const days = raw === undefined ? 14 : raw === "14" ? 14 : raw === "30" ? 30 : null;
+    if (days === null) return reply.code(400).send({ error: "days must be 14 or 30" });
+    if (!(await repoExists(req.params.id, reply))) return reply;
+    return read.runStats(req.params.id, days);
   });
 
-  app.post<{ Params: { id: string } }>("/repos/:id/resync", async (req, reply) => {
-    const repo = await prisma.repo.findUnique({ where: { id: req.params.id } });
-    if (!repo) return reply.code(404).send({ error: "repo not found" });
-    return { ok: true };
-  });
-
-  const byId = async (id: string) => prisma.repo.findUnique({ where: { id } });
-
-  app.get<{ Params: { id: string } }>("/repos/:id", async (req, reply) => {
-    const repo = await byId(req.params.id);
-    if (!repo) return reply.code(404).send({ error: "repo not found" });
-    return repo;
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/context", async (req, reply) => {
-    const repo = await byId(req.params.id);
-    if (!repo) return reply.code(404).send({ error: "repo not found" });
-    return service.getContext(repo.path);
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/features", async (req, reply) => {
-    if (!(await byId(req.params.id))) return reply.code(404).send({ error: "repo not found" });
-    return prisma.feature.findMany({ where: { repoId: req.params.id } });
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/progress", async (req, reply) => {
-    if (!(await byId(req.params.id))) return reply.code(404).send({ error: "repo not found" });
-    return prisma.progress.findUnique({ where: { repoId: req.params.id } });
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/decisions", async (req, reply) => {
-    if (!(await byId(req.params.id))) return reply.code(404).send({ error: "repo not found" });
-    return prisma.decision.findMany({ where: { repoId: req.params.id }, orderBy: { date: "desc" } });
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/agents", async (req, reply) => {
-    if (!(await byId(req.params.id))) return reply.code(404).send({ error: "repo not found" });
-    return prisma.agent.findMany({ where: { repoId: req.params.id } });
-  });
-
-  app.get<{ Params: { id: string } }>("/repos/:id/sessions", async (req, reply) => {
-    if (!(await byId(req.params.id))) return reply.code(404).send({ error: "repo not found" });
-    return prisma.session.findMany({ where: { repoId: req.params.id }, orderBy: { startedAt: "desc" } });
+  app.get<{ Params: { id: string; slug: string } }>("/repos/:id/docs/:slug", async (req, reply) => {
+    if (!(await repoExists(req.params.id, reply))) return reply;
+    const d = await read.doc(req.params.id, req.params.slug);
+    return d ?? reply.code(404).send({ error: "doc not found" });
   });
 }

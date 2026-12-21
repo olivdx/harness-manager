@@ -1,0 +1,309 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getPrisma } from "../db/client.js";
+import { HarnessError } from "../errors.js";
+import type { HarnessDeps } from "../harness.js";
+import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import { recordEvent } from "./events.js";
+import { RepoService } from "./repos.js";
+import { SessionService } from "./sessions.js";
+
+let db: TestDb;
+const fixtures: GitFixture[] = [];
+const extra: { $disconnect(): Promise<void> }[] = [];
+const PID = process.pid;
+
+function deps(over: Partial<HarnessDeps> = {}): HarnessDeps {
+  return { prisma: db.prisma, databaseUrl: db.url, pid: PID, maxParallelRuns: 2, now: () => new Date(), ...over };
+}
+async function fixture(dirName?: string): Promise<GitFixture> {
+  const g = await createGitRepo(dirName ? { dirName } : {});
+  // The fixture's root commit is identical across fixtures created in the same second: make it unique.
+  await g.git(["commit", "--amend", "-m", randomUUID()]);
+  fixtures.push(g);
+  return g;
+}
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HarnessError) return e.code;
+    throw e;
+  }
+  return "NO_ERROR";
+}
+
+beforeAll(async () => {
+  db = await createTestDb();
+}, 120_000);
+afterAll(async () => {
+  for (const c of extra) await c.$disconnect();
+  for (const f of fixtures) await f.dispose();
+  await db.dispose();
+});
+
+describe("RepoService", () => {
+  it("init twice -> ALREADY_REGISTERED; seeds agents and notes", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
+    expect(repo.status).toBe("initializing");
+    expect(await db.prisma.agent.count({ where: { repoId: repo.id } })).toBe(4);
+    expect(await db.prisma.repoNotes.findUnique({ where: { repoId: repo.id } })).not.toBeNull();
+    try {
+      await repos.init(g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as HarnessError).code).toBe("ALREADY_REGISTERED");
+      expect((e as HarnessError).fix).toContain("harness_update_config");
+    }
+  });
+
+  it("resolve from a linked worktree gives the same repo; unregistered gives null", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, { name: "r2", hardConstraints: [], checkCommands: [] });
+    const wt = await g.worktree("feat");
+    const r = await repos.resolve(wt);
+    expect(r.repo?.id).toBe(repo.id);
+    expect(r.info.worktreePath).not.toBe(r.info.mainCheckoutPath);
+
+    const other = await fixture();
+    const u = await repos.resolve(other.dir);
+    expect(u.repo).toBeNull();
+    expect(u.relinkCandidate).toBeNull();
+    expect(await codeOf(repos.require(other.dir))).toBe("REPO_NOT_REGISTERED");
+  });
+
+  it("rewritten history -> relinkCandidate, relink updates rootCommit", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, { name: "r3", hardConstraints: [], checkCommands: [] });
+    await g.git(["checkout", "--orphan", "new"]);
+    await g.commit({ "b.txt": "b" }, "fresh root");
+    await g.git(["branch", "-D", "main"]);
+    await g.git(["branch", "-m", "new", "main"]);
+
+    const r = await repos.resolve(g.dir);
+    expect(r.repo).toBeNull();
+    expect(r.relinkCandidate?.id).toBe(repo.id);
+    const err = await repos.require(g.dir).catch((e: HarnessError) => e);
+    expect((err as HarnessError).fix).toContain("harness_relink");
+
+    const relinked = await repos.relink(g.dir);
+    expect(relinked.id).toBe(repo.id);
+    expect(relinked.rootCommit).toBe(r.info.rootCommit);
+    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
+  });
+
+  it("relink with no candidate -> REPO_NOT_REGISTERED", async () => {
+    const g = await fixture();
+    expect(await codeOf(new RepoService(deps()).relink(g.dir))).toBe("REPO_NOT_REGISTERED");
+  });
+
+  it("updateConfig changes only present keys", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, { name: "r5", hardConstraints: ["x"], checkCommands: [], setupCommand: "pnpm i" });
+    const up = await repos.updateConfig(repo, { description: "d" });
+    expect(up.description).toBe("d");
+    expect(up.hardConstraints).toEqual(["x"]);
+    expect(up.setupCommand).toBe("pnpm i");
+    expect(await repos.mainBranch(up, (await repos.resolve(g.dir)).info)).toBe("main");
+  });
+
+  it("stores debugPatterns and traceGuard, and rejects invalid ones with VALIDATION", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, {
+      name: "r6", hardConstraints: [], checkCommands: [], traceGuard: { files: ["**/AGENTS.md"] },
+    });
+    expect(repo.traceGuard).toEqual({ files: ["**/AGENTS.md"] });
+    expect(repo.debugPatterns).toEqual([]);
+    const up = await repos.updateConfig(repo, { debugPatterns: [{ pattern: "breakpoint\\(", extensions: ["py"] }] });
+    expect(up.debugPatterns).toEqual([{ pattern: "breakpoint\\(", extensions: ["py"] }]);
+    expect(up.traceGuard).toEqual({ files: ["**/AGENTS.md"] });
+
+    const bad = await repos.updateConfig(repo, { debugPatterns: [{ pattern: "print(" }] }).catch((e: unknown) => e);
+    expect(bad).toBeInstanceOf(HarnessError);
+    expect((bad as HarnessError).code).toBe("VALIDATION");
+    expect((bad as HarnessError).error).toContain("print(");
+    expect(await codeOf(repos.updateConfig(repo, { traceGuard: { files: [] } }))).toBe("VALIDATION");
+    expect(await codeOf(repos.updateConfig(repo, { traceGuard: { commits: ["(x"] } }))).toBe("VALIDATION");
+    const g2 = await fixture();
+    expect(await codeOf(repos.init(g2.dir, { name: "r7", hardConstraints: [], checkCommands: [], debugPatterns: [] }))).toBe(
+      "VALIDATION",
+    );
+    const stored = await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } });
+    expect(stored.debugPatterns).toEqual([{ pattern: "breakpoint\\(", extensions: ["py"] }]);
+  });
+});
+
+describe("SessionService", () => {
+  async function setup(name: string, dirName?: string) {
+    const g = await fixture(dirName);
+    const repos = new RepoService(deps());
+    const sessions = new SessionService(deps());
+    await repos.init(g.dir, { name, hardConstraints: [], checkCommands: [] });
+    const { repo, info } = await repos.require(g.dir);
+    return { g, repos, sessions, repo, info };
+  }
+
+  it("openOrReuse twice reuses and keeps startCommit; previous is the last closed", async () => {
+    const { g, sessions, repo, info } = await setup("s1");
+    const a = await sessions.openOrReuse(repo, info);
+    expect(a.reused).toBe(false);
+    expect(a.previous).toBeNull();
+    await g.commit({ "c.txt": "c" }, "second");
+    const info2 = { ...info, headSha: await g.git(["rev-parse", "HEAD"]) };
+    const b = await sessions.openOrReuse(repo, info2);
+    expect(b.reused).toBe(true);
+    expect(b.session.id).toBe(a.session.id);
+    expect(b.session.startCommit).toBe(info.headSha);
+
+    await sessions.close(a.session.id, {
+      status: "clean", endCommit: info2.headSha, summary: "s", notes: {}, handoffReport: {},
+    });
+    const c = await sessions.openOrReuse(repo, info2);
+    expect(c.reused).toBe(false);
+    expect(c.previous?.id).toBe(a.session.id);
+    expect(c.previous?.endedAt).not.toBeNull();
+  });
+
+  it.skipIf(process.platform !== "win32")("path variants map to the same session", async () => {
+    const { g, repos, sessions, repo, info } = await setup("s2");
+    const a = await sessions.openOrReuse(repo, info);
+    const win = g.dir.replace(/\//g, "\\");
+    const variants = [
+      win[0]!.toUpperCase() + win.slice(1) + "\\",
+      win[0]!.toLowerCase() + win.slice(1).replace(/\\/g, "/"),
+      g.dir.toLowerCase().replace(/\\/g, "/"),
+      g.dir.toLowerCase().replace(/\\/g, "/") + "/",
+      g.dir.replace(/\\/g, "/") + "/",
+    ];
+    for (const v of variants) {
+      const r = await repos.require(v);
+      expect(r.info.worktreePath, v).toBe(info.worktreePath);
+      const s = await sessions.openOrReuse(r.repo, r.info);
+      expect(s.reused, v).toBe(true);
+      expect(s.session.id, v).toBe(a.session.id);
+    }
+  });
+
+  it("concurrent openOrReuse from two clients -> one session", async () => {
+    const { sessions: _s, repo, info } = await setup("s3");
+    const p1 = getPrisma(db.url);
+    const p2 = getPrisma(db.url);
+    extra.push(p1, p2);
+    const s1 = new SessionService(deps({ prisma: p1 }));
+    const s2 = new SessionService(deps({ prisma: p2 }));
+    const [a, b] = await Promise.all([s1.openOrReuse(repo, info), s2.openOrReuse(repo, info)]);
+    expect(a.session.id).toBe(b.session.id);
+    expect(await db.prisma.session.count({ where: { repoId: repo.id, status: "open" } })).toBe(1);
+  });
+
+  it("requireOpen with none -> NO_OPEN_SESSION; with one touches it", async () => {
+    const { sessions, repo, info } = await setup("s4");
+    try {
+      await sessions.requireOpen(repo, info);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as HarnessError).code).toBe("NO_OPEN_SESSION");
+      expect((e as HarnessError).fix).toContain("harness_get_context");
+    }
+    const { session } = await sessions.openOrReuse(repo, info);
+    const touched = await sessions.requireOpen(repo, info);
+    expect(touched.id).toBe(session.id);
+    expect(touched.lastSeenAt.getTime()).toBeGreaterThanOrEqual(session.lastSeenAt.getTime());
+  });
+
+  it("touchOpen returns null without a session and otherwise refreshes lastSeenAt and pid", async () => {
+    const { repo, info } = await setup("s4t");
+    let clock = new Date("2030-01-01T00:00:00Z");
+    const sessions = new SessionService(deps({ now: () => clock, pid: 4242 }));
+    expect(await sessions.touchOpen(repo, info)).toBeNull();
+    const { session } = await sessions.openOrReuse(repo, info);
+    clock = new Date("2030-01-01T00:01:00Z");
+    const touched = await sessions.touchOpen(repo, info);
+    expect(touched?.id).toBe(session.id);
+    expect(touched!.lastSeenAt.toISOString()).toBe("2030-01-01T00:01:00.000Z");
+    expect(touched!.pid).toBe(4242);
+  });
+
+  it("close refuses an already closed or abandoned session and keeps the first report", async () => {
+    const { sessions, repo, info } = await setup("s7");
+    const { session } = await sessions.openOrReuse(repo, info);
+    const first = await sessions.close(session.id, {
+      status: "clean", endCommit: info.headSha, summary: "first", notes: {}, handoffReport: { issues: [] },
+    });
+    expect(first.status).toBe("clean");
+    expect(first.summary).toBe("first");
+    expect(first.endedAt).not.toBeNull();
+    const again = await sessions
+      .close(session.id, {
+        status: "unclean", endCommit: info.headSha, summary: "second", notes: {}, handoffReport: { issues: [{ check: "x" }] },
+        forceReason: "r",
+      })
+      .catch((e: unknown) => e);
+    expect(again).toBeInstanceOf(HarnessError);
+    expect((again as HarnessError).code).toBe("INVALID_STATE");
+    expect((again as HarnessError).fix).toContain("harness_get_context");
+    const row = await db.prisma.session.findUniqueOrThrow({ where: { id: session.id } });
+    expect(row).toMatchObject({ status: "clean", summary: "first", forceReason: null, handoffReport: { issues: [] } });
+
+    const { session: s2 } = await sessions.openOrReuse(repo, info);
+    await db.prisma.session.update({ where: { id: s2.id }, data: { status: "abandoned", endedAt: new Date() } });
+    expect(
+      await codeOf(sessions.close(s2.id, { status: "clean", endCommit: info.headSha, summary: "late", notes: {}, handoffReport: {} })),
+    ).toBe("INVALID_STATE");
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id: s2.id } })).status).toBe("abandoned");
+  });
+
+  it("abandonForPid marks only that pid's sessions", async () => {
+    const { repo, info } = await setup("s5");
+    const other = new SessionService(deps({ pid: 987001 }));
+    await other.openOrReuse(repo, info);
+    const mine = new SessionService(deps());
+    expect(await mine.abandonForPid(555555)).toBe(0);
+    expect(await mine.abandonForPid(987001)).toBe(1);
+    const row = await db.prisma.session.findFirst({ where: { repoId: repo.id } });
+    expect(row?.status).toBe("abandoned");
+    expect(row?.endedAt).not.toBeNull();
+  });
+
+  it("sweepDead abandons dead other-pid sessions only", async () => {
+    const { g, repo, info } = await setup("s6");
+    const other = new SessionService(deps({ pid: 987002 }));
+    await other.openOrReuse(repo, info);
+    const mine = new SessionService(deps());
+    expect(await mine.sweepDead(repo.id, () => true)).toBe(0);
+    expect(await mine.sweepDead(repo.id, () => false)).toBe(1);
+
+    // own pid is never swept
+    const wt = await g.worktree("f2");
+    const wInfo = (await new RepoService(deps()).require(wt)).info;
+    await mine.openOrReuse(repo, wInfo);
+    expect(await mine.sweepDead(repo.id, () => false)).toBe(0);
+  });
+});
+
+describe("recordEvent", () => {
+  it("truncates a 10 KB input; closed DB does not throw", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    await repos.init(g.dir, { name: "e1", hardConstraints: [], checkCommands: [] });
+    const { repo, info } = await repos.require(g.dir);
+    const { session } = await new SessionService(deps()).openOrReuse(repo, info);
+
+    await recordEvent(db.prisma, session.id, { kind: "tool_call", name: "t", input: { big: "x".repeat(10_000) }, output: { ok: 1 }, ok: true, durationMs: 3 });
+    const ev = await db.prisma.sessionEvent.findFirstOrThrow({ where: { sessionId: session.id } });
+    const input = ev.input as { truncated: boolean; preview: string };
+    expect(input.truncated).toBe(true);
+    expect(input.preview.length).toBe(4096);
+    expect(ev.output).toEqual({ ok: 1 });
+
+    const dead = getPrisma("postgresql://harness:harness@127.0.0.1:1/harness");
+    extra.push(dead);
+    await expect(recordEvent(dead, session.id, { kind: "tool_call", name: "t", ok: true })).resolves.toBeUndefined();
+  }, 30_000);
+});

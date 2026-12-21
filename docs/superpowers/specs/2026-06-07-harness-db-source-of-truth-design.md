@@ -1,7 +1,7 @@
 # Harness Manager — DB as Source of Truth
 
 **Date:** 2026-06-07
-**Status:** Approved (design), pending implementation plan
+**Status:** Superseded in part by 2026-12-21-harness-central-mcp-postgres-design.md
 
 ## 1. Summary
 
