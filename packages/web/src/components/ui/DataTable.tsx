@@ -24,8 +24,20 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 /**
  * Table in the dashboard style: a filled header band with Geist Mono uppercase headers,
  * hairline row dividers. Renders `empty` in a full-width row when `rows` is empty.
+ * `rowKey` gives each row a stable React key (e.g. its id) so rows keep their DOM nodes when an
+ * auto-refresh reorders them; without it rows are keyed by index.
  */
-export function DataTable<T>({ columns, rows, empty }: { columns: Array<Column<T>>; rows: T[]; empty: ReactNode }) {
+export function DataTable<T>({
+  columns,
+  rows,
+  empty,
+  rowKey,
+}: {
+  columns: Array<Column<T>>;
+  rows: T[];
+  empty: ReactNode;
+  rowKey?: (row: T) => string;
+}) {
   const right = (c: Column<T>) => c.align === "right";
   return (
     <table className="w-full border-separate border-spacing-0 text-sm">
@@ -55,7 +67,7 @@ export function DataTable<T>({ columns, rows, empty }: { columns: Array<Column<T
           </tr>
         ) : (
           rows.map((row, i) => (
-            <tr key={i} className="group">
+            <tr key={rowKey ? rowKey(row) : i} className="group">
               {columns.map((c) => {
                 const content = c.render(row);
                 return (

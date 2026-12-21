@@ -49,6 +49,28 @@ describe("DataTable", () => {
     expect(screen.getByRole("columnheader", { name: "Runs" })).toHaveClass("text-right");
   });
 
+  it("keeps a row's DOM node when rows reorder, given rowKey", () => {
+    const a = { key: "F01", behavior: "a", runs: 1 };
+    const b = { key: "F02", behavior: "b", runs: 2 };
+    const props = { columns, empty: "Nothing", rowKey: (r: Row) => r.key };
+    const { rerender } = render(<DataTable {...props} rows={[a, b]} />);
+    const rowOf = (key: string) => screen.getByText(key).closest("tr");
+    const before = rowOf("F01");
+    rerender(<DataTable {...props} rows={[b, a]} />);
+    expect(rowOf("F01")).toBe(before);
+    expect(screen.getAllByRole("row")[2]).toBe(before);
+  });
+
+  it("falls back to the row index without rowKey", () => {
+    const a = { key: "F01", behavior: "a", runs: 1 };
+    const b = { key: "F02", behavior: "b", runs: 2 };
+    const { rerender } = render(<DataTable columns={columns} rows={[a, b]} empty="Nothing" />);
+    const first = screen.getAllByRole("row")[1];
+    rerender(<DataTable columns={columns} rows={[b, a]} empty="Nothing" />);
+    expect(screen.getAllByRole("row")[1]).toBe(first);
+    expect(first).toHaveTextContent("F02");
+  });
+
   it("renders `empty` when there are no rows", () => {
     render(<DataTable columns={columns} rows={[]} empty={<p>No tasks yet</p>} />);
     expect(screen.getByText("No tasks yet")).toBeInTheDocument();

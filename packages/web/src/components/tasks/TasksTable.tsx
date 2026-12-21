@@ -30,7 +30,7 @@ function Flag({ tone, children }: { tone: "amber" | "red"; children: ReactNode }
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg/60 px-1.5 py-0.5 text-[11px] font-medium leading-4",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-bg/60 px-2 py-0.5 text-[11px] font-medium leading-4",
         tone === "amber" ? "text-amber" : "text-red",
       )}
     >
@@ -179,7 +179,7 @@ export function TasksTable({
         ))}
       </div>
       <div className="px-2.5 pb-2.5">
-        <DataTable columns={columns(now)} rows={visible} empty={empty} />
+        <DataTable columns={columns(now)} rows={visible} rowKey={(r) => r.id} empty={empty} />
       </div>
     </Card>
   );
