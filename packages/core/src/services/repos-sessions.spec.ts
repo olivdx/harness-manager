@@ -271,6 +271,24 @@ describe("SessionService", () => {
     expect(row?.endedAt).not.toBeNull();
   });
 
+  it("abandonIfOpen abandons an open session once and leaves closed ones alone", async () => {
+    const { g, repos, repo, info } = await setup("s5b");
+    const sessions = new SessionService(deps({ now: () => new Date("2030-02-01T00:00:00Z") }));
+    const { session } = await sessions.openOrReuse(repo, info);
+    expect(await sessions.abandonIfOpen(session.id)).toBe(true);
+    const row = await db.prisma.session.findUniqueOrThrow({ where: { id: session.id } });
+    expect(row.status).toBe("abandoned");
+    expect(row.endedAt?.toISOString()).toBe("2030-02-01T00:00:00.000Z");
+    expect(await sessions.abandonIfOpen(session.id)).toBe(false);
+
+    const wInfo = (await repos.require(await g.worktree("s5b-closed"))).info;
+    const { session: closed } = await sessions.openOrReuse(repo, wInfo);
+    await sessions.close(closed.id, { status: "clean", endCommit: wInfo.headSha, summary: "s", notes: {}, handoffReport: {} });
+    expect(await sessions.abandonIfOpen(closed.id)).toBe(false);
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id: closed.id } })).status).toBe("clean");
+    expect(await sessions.abandonIfOpen(randomUUID())).toBe(false);
+  });
+
   it("sweepDead abandons dead other-pid sessions only", async () => {
     const { g, repo, info } = await setup("s6");
     const other = new SessionService(deps({ pid: 987002 }));

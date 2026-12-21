@@ -1,36 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { HarnessError, withDbErrors, type Harness } from "@harness/core";
+import { HarnessError, isAllowedHost, withDbErrors, type Harness } from "@harness/core";
 import { registerGlobalRoutes } from "./routes/global.js";
 import { registerRepoRoutes } from "./routes/repos.js";
-
-/**
- * Hostnames the API answers to, on any port: loopback, plus the compose service name the
- * dashboard container calls it by. Anything else is refused, so a DNS-rebinding page (a foreign
- * name resolving to 127.0.0.1) cannot read the run output the API serves.
- */
-const ALLOWED_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "harness-api"]);
-
-/** The hostname of a Host header (`name`, `name:port`, `[v6]`, `[v6]:port`, bare `::1`), lowercased; null when malformed. */
-function hostnameOf(host: string): string | null {
-  const h = host.trim().toLowerCase();
-  if (h === "") return null;
-  if (h.startsWith("[")) {
-    const end = h.indexOf("]");
-    if (end < 0) return null;
-    const rest = h.slice(end + 1);
-    return rest === "" || /^:\d+$/.test(rest) ? h.slice(1, end) : null;
-  }
-  const parts = h.split(":");
-  if (parts.length === 1) return h;
-  if (parts.length === 2) return /^\d+$/.test(parts[1]!) ? parts[0]! : null;
-  return h; // unbracketed IPv6 such as ::1
-}
-
-export function isAllowedHost(host: string | undefined): boolean {
-  if (!host) return false;
-  const name = hostnameOf(host);
-  return name !== null && ALLOWED_HOSTNAMES.has(name);
-}
 
 /** Drops the userinfo (user:password@) of any URL in a log line: connection strings never reach the log. */
 function redactUrls(text: string): string {

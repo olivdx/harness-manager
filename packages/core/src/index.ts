@@ -41,6 +41,7 @@ export { HARNESS_TOOL_NAMES, type HarnessToolName } from "./domain/tool-names.js
 export { DEFAULT_AGENTS } from "./domain/default-agents.js";
 export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_PATTERNS } from "./domain/scan.js";
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";
+export { isAllowedHost, isAllowedOrigin } from "./net/hosts.js";
 export type {
   Repo,
   Feature,

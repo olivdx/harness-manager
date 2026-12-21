@@ -125,6 +125,15 @@ export class SessionService {
     return r.count;
   }
 
+  /** Abandons the session if it is still open; returns whether it changed. */
+  async abandonIfOpen(sessionId: string): Promise<boolean> {
+    const r = await this.deps.prisma.session.updateMany({
+      where: { id: sessionId, status: "open" },
+      data: { status: "abandoned", endedAt: this.deps.now() },
+    });
+    return r.count > 0;
+  }
+
   async sweepDead(repoId: string, isAlive: (pid: number) => boolean = isPidAlive): Promise<number> {
     const open = await this.deps.prisma.session.findMany({
       where: { repoId, status: "open", pid: { not: this.deps.pid } },

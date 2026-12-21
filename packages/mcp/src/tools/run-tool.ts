@@ -79,7 +79,7 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
       e instanceof HarnessError
         ? text(e.toAgentText(), true)
         : text(
-            `ERROR: internal error\nWHY: ${e instanceof Error ? e.message : String(e)}\nFIX: retry; if it persists check the harness MCP log in the client output`,
+            `ERROR: internal error\nWHY: ${e instanceof Error ? e.message : String(e)}\nFIX: retry; if it persists check the harness server log (logs/harness-server.log) or, for the stdio fallback, the client's MCP output`,
             true,
           );
   } finally {
