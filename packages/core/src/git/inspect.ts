@@ -129,8 +129,9 @@ export function isAncestor(cwd: string, commit: string, ref: string): Promise<bo
   return ok(cwd, ["merge-base", "--is-ancestor", commit, ref]);
 }
 
+/** True when `git status --porcelain` reports anything, including untracked files (intended). Uses no optional locks so the managed repo's index is never touched. */
 export async function isDirty(cwd: string): Promise<boolean> {
-  return (await git(cwd, ["status", "--porcelain"])).length > 0;
+  return (await git(cwd, ["--no-optional-locks", "status", "--porcelain"])).length > 0;
 }
 
 export async function addedLines(
@@ -138,15 +139,50 @@ export async function addedLines(
   from: string,
   to: string,
 ): Promise<Array<{ file: string; text: string }>> {
-  const out = await gitRaw(cwd, ["diff", "--unified=0", "--no-color", `${from}..${to}`]);
+  const out = await gitRaw(cwd, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=0",
+    "--no-color",
+    `${from}..${to}`,
+  ]);
   const result: Array<{ file: string; text: string }> = [];
   let file: string | null = null;
-  for (const line of out.split("\n")) {
-    if (line.startsWith("+++ ")) {
-      const target = line.slice(4).replace(/\r$/, "");
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const raw of out.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith("+")) {
+        newLeft--;
+        if (file !== null) result.push({ file, text: line.slice(1) });
+        continue;
+      }
+      if (line.startsWith("-")) {
+        oldLeft--;
+        continue;
+      }
+      if (line.startsWith("\\")) continue;
+    }
+    oldLeft = 0;
+    newLeft = 0;
+    if (line.startsWith("diff --git ")) {
+      file = null;
+    } else if (line.startsWith("+++ ")) {
+      const target = line.slice(4).replace(/\t$/, "");
       file = target === "/dev/null" ? null : target.replace(/^b\//, "");
-    } else if (line.startsWith("+") && file !== null) {
-      result.push({ file, text: line.slice(1).replace(/\r$/, "") });
+    } else if (line.startsWith("@@ ")) {
+      const m = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      if (m) {
+        oldLeft = m[1] === undefined ? 1 : Number(m[1]);
+        newLeft = m[2] === undefined ? 1 : Number(m[2]);
+      }
     }
   }
   return result;
@@ -181,11 +217,16 @@ export async function diffStat(
   base: string,
   head: string,
 ): Promise<{ files: number; insertions: number; deletions: number }> {
-  const out = await git(cwd, ["diff", "--shortstat", base, head]);
-  const pick = (re: RegExp): number => Number(re.exec(out)?.[1] ?? 0);
-  return {
-    files: pick(/(\d+) files? changed/),
-    insertions: pick(/(\d+) insertions?\(\+\)/),
-    deletions: pick(/(\d+) deletions?\(-\)/),
-  };
+  const out = await gitRaw(cwd, ["diff", "--numstat", "-z", "--no-renames", base, head]);
+  let files = 0;
+  let insertions = 0;
+  let deletions = 0;
+  for (const rec of out.split("\x00")) {
+    const m = /^(\d+|-)\t(\d+|-)\t/.exec(rec.replace(/^\n/, ""));
+    if (!m) continue;
+    files++;
+    if (m[1] !== "-") insertions += Number(m[1]);
+    if (m[2] !== "-") deletions += Number(m[2]);
+  }
+  return { files, insertions, deletions };
 }

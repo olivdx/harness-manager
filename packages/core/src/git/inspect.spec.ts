@@ -176,4 +176,43 @@ describe("diff helpers", () => {
     execFileSync("git", ["rm", "-q", "--cached", "b.txt"], { cwd: f.dir });
     expect(await isDirty(f.dir)).toBe(true);
   });
+
+  it("handles spaces, non-ASCII paths and header-looking added lines", async () => {
+    const f = await repo();
+    const base = await headOf(f.dir);
+    const head = await f.commit(
+      { "a b.js": "one\n", "dá.js": "two\n", "h.txt": "++ x\n--- y\nlast\n" },
+      "odd",
+    );
+    const lines = await addedLines(f.dir, base, head);
+    expect(lines).toContainEqual({ file: "a b.js", text: "one" });
+    expect(lines).toContainEqual({ file: "dá.js", text: "two" });
+    expect(lines).toContainEqual({ file: "h.txt", text: "++ x" });
+    expect(lines).toContainEqual({ file: "h.txt", text: "last" });
+    expect(lines.every((l) => ["a b.js", "dá.js", "h.txt"].includes(l.file))).toBe(true);
+  });
+
+  it("diffStat counts binary files and is locale independent", async () => {
+    const f = await repo();
+    const base = await headOf(f.dir);
+    const head = await f.commit({ "x.txt": "1\n2\n", "bin.dat": "a\u0000b" }, "mix");
+    const prev = process.env.LC_ALL;
+    process.env.LC_ALL = "vi_VN.UTF-8";
+    try {
+      expect(await diffStat(f.dir, base, head)).toEqual({ files: 2, insertions: 2, deletions: 0 });
+    } finally {
+      if (prev === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = prev;
+    }
+  });
+
+  it("isDirty does not take index.lock-visible changes and flags untracked files", async () => {
+    const f = await repo();
+    expect(await isDirty(f.dir)).toBe(false);
+    await f.git(["config", "alias.zz", "status"]);
+    execFileSync("git", ["status", "--porcelain"], { cwd: f.dir });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(path.join(f.dir, "new.txt"), "x");
+    expect(await isDirty(f.dir)).toBe(true);
+  });
 });

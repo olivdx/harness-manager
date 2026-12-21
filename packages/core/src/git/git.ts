@@ -25,7 +25,12 @@ export function gitRaw(cwd: string, args: string[]): Promise<string> {
     execFile(
       "git",
       args,
-      { cwd, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+      {
+        cwd,
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
+      },
       (error, stdout, stderr) => {
         if (error) {
           const code = (error as NodeJS.ErrnoException & { code?: unknown }).code;
