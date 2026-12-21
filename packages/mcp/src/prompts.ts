@@ -29,7 +29,6 @@ export const PROMPTS: PromptDef[] = [
     args: {},
     render: () => `Set up this repo in the harness. ${EVERY_CALL}
 
-
 1. Confirm with the user first that they want this repo registered. Do nothing until they agree.
 2. Call \`harness_get_context\` to check the repo is not registered yet.
 3. Call \`harness_init\` with a name, the setup command (if any) and the check commands (build, lint, test) that already work in this repo.
@@ -44,7 +43,7 @@ export const PROMPTS: PromptDef[] = [
     name: "harness-start",
     description: "Start a work session in this worktree.",
     args: {},
-    render: () => `Start a harness session. ${EVERY_CALL}
+    render: () => `Start a harness session. ${EVERY_CALL} The one exception is step 4, which passes the main checkout's path instead.
 
 1. Call \`harness_get_context\` with \`repoRoot\` set to this worktree's absolute path.
 2. If this worktree already holds a claim, continue it: read \`pauseNote\` for where the last session stopped.
