@@ -63,12 +63,17 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
 
   let result: ToolResult;
   let ok = true;
+  let failure: { code: string; error: string } | undefined;
   try {
     const outcome = await withDbErrors(() => def.handler(args, scoped));
     if (outcome.sessionId) sessionId = outcome.sessionId;
     result = text(JSON.stringify(outcome.data ?? null, null, 2));
   } catch (e) {
     ok = false;
+    failure =
+      e instanceof HarnessError
+        ? { code: e.code, error: e.error }
+        : { code: "INTERNAL", error: e instanceof Error ? e.message : String(e) };
     if (!(e instanceof HarnessError)) console.error(`harness-mcp: internal error in ${name}:`, e instanceof Error ? (e.stack ?? e.message) : e);
     result =
       e instanceof HarnessError
@@ -87,7 +92,7 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
       kind: "tool_call",
       name,
       input: eventInput,
-      output: { ok },
+      output: failure ? { ok: false, ...failure } : { ok },
       ok,
       durationMs: Date.now() - started,
     });
