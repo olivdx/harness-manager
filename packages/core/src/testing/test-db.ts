@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -23,7 +24,13 @@ function migrateDeploy(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [PRISMA_CLI, "migrate", "deploy"], {
       cwd: REPO_ROOT,
-      env: { ...process.env, HARNESS_DATABASE_URL: url },
+      env: {
+        ...process.env,
+        HARNESS_DATABASE_URL: url,
+        // The schema is new and unique per call, so the database-wide advisory lock only serializes test files.
+        PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK: "1",
+        CHECKPOINT_DISABLE: "1",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";

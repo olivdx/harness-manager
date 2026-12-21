@@ -84,6 +84,7 @@ model Repo {
 
 // Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
 //   CREATE UNIQUE INDEX "Feature_claim_wip_key" ON "Feature"("claimWorktree") WHERE "state" IN ('active', 'blocked');
+// Do not enable the `partialIndexes` preview feature without declaring this index in the schema, or the next `migrate dev` drops it.
 model Feature {
   id                   String       @id @default(cuid())
   repoId               String
@@ -175,6 +176,7 @@ model Document {
 
 // Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
 //   CREATE UNIQUE INDEX "Session_open_worktree_key" ON "Session"("worktreePath") WHERE "status" = 'open';
+// Do not enable the `partialIndexes` preview feature without declaring this index in the schema, or the next `migrate dev` drops it.
 model Session {
   id            String        @id @default(cuid())
   repoId        String

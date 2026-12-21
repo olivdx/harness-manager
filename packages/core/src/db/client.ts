@@ -1,5 +1,6 @@
 import { PrismaClient } from "../generated/prisma/client.js";
 import { PrismaPg } from "@prisma/adapter-pg";
+import type pg from "pg";
 
 export const DEFAULT_DATABASE_URL = "postgresql://harness:harness@localhost:5434/harness";
 
@@ -9,7 +10,13 @@ function createClient(url: string): PrismaClient {
   const parsed = new URL(url);
   const schema = parsed.searchParams.get("schema") ?? undefined;
   parsed.searchParams.delete("schema");
-  const adapter = new PrismaPg({ connectionString: parsed.toString() }, schema ? { schema } : undefined);
+  if (schema !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema)) {
+    throw new Error(`Invalid Postgres schema name in database URL: ${JSON.stringify(schema)}`);
+  }
+  // The adapter's `schema` only qualifies Prisma's generated SQL; search_path makes raw SQL resolve there too.
+  const config: pg.PoolConfig = { connectionString: parsed.toString() };
+  if (schema) config.options = `-c search_path=${schema}`;
+  const adapter = new PrismaPg(config, schema ? { schema } : undefined);
   return new PrismaClient({ adapter });
 }
 

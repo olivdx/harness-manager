@@ -7,5 +7,6 @@ export default defineConfig({
     include: ["src/**/*.spec.ts"],
     globalSetup: ["./src/testing/global-setup.ts"],
     testTimeout: 30000,
+    hookTimeout: 60000,
   },
 });

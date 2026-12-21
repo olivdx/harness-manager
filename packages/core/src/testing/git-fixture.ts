@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { promises as fs, realpath } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+const realpathNative = promisify(realpath.native);
 
 export interface GitFixture {
   dir: string;
@@ -15,15 +16,35 @@ export interface GitFixture {
   dispose(): Promise<void>;
 }
 
+/** Drops inherited GIT_* variables that redirect the repo (e.g. when run from a git hook). */
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const k of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+  ]) {
+    delete env[k];
+  }
+  return env;
+}
+
 export async function createGitRepo(
   opts: { dirName?: string; defaultBranch?: string } = {},
 ): Promise<GitFixture> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "hm-git-"));
+  // realpath: on Windows tmpdir() may be an 8.3 short path while git reports long paths.
+  const root = await realpathNative(await fs.mkdtemp(path.join(os.tmpdir(), "hm-git-")));
   const dir = path.join(root, opts.dirName ?? "repo");
   await fs.mkdir(dir, { recursive: true });
 
   const git = async (args: string[], cwd: string = dir): Promise<string> => {
-    const { stdout } = await execFileAsync("git", args, { cwd, encoding: "utf8" });
+    const { stdout } = await execFileAsync("git", args, { cwd, encoding: "utf8", env: cleanGitEnv() });
     return stdout.trim();
   };
 

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { FeatureInputSchema, HandoffInputSchema, RepoConfigInputSchema, DocInputSchema } from "./index.js";
+import {
+  AgentInputSchema,
+  DocInputSchema,
+  FeatureInputObject,
+  FeatureInputSchema,
+  HandoffInputObject,
+  HandoffInputSchema,
+  RepoConfigInputSchema,
+  RepoConfigPatchSchema,
+} from "./index.js";
 
 describe("input schemas", () => {
   it("rejects bad feature keys and blocked without reason", () => {
@@ -9,11 +18,26 @@ describe("input schemas", () => {
     ).toBe(false);
   });
 
-  it("accepts a valid feature and applies defaults", () => {
+  it("accepts a valid feature, defaulting only state (no edit-time resets)", () => {
     const r = FeatureInputSchema.parse({ key: "F01", behavior: "b", verification: "v" });
     expect(r.state).toBe("not_started");
-    expect(r.dependsOn).toEqual([]);
-    expect(r.exclusive).toBe(false);
+    expect(r).not.toHaveProperty("dependsOn");
+    expect(r).not.toHaveProperty("exclusive");
+  });
+
+  it("agent and doc inputs do not default optional collections", () => {
+    expect(AgentInputSchema.parse({ key: "k", role: "r", instructions: "i" })).not.toHaveProperty("tools");
+    expect(DocInputSchema.parse({ kind: "note", slug: "a", title: "t", body: "b" })).not.toHaveProperty("featureKeys");
+  });
+
+  it("exposes plain object schemas with a shape for tool registration", () => {
+    expect(FeatureInputObject.shape.key).toBeDefined();
+    expect(HandoffInputObject.shape.summary).toBeDefined();
+  });
+
+  it("config patch injects no defaults", () => {
+    expect(RepoConfigPatchSchema.parse({ name: "x" })).toEqual({ name: "x" });
+    expect(RepoConfigPatchSchema.parse({})).toEqual({});
   });
 
   it("handoff force requires a reason", () => {

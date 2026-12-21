@@ -27,25 +27,45 @@ const featureData = (repoId: string, key: string) => ({
 describe("schema", () => {
   it("isolates schemas per test db", async () => {
     const other = await createTestDb();
-    await db.prisma.repo.create({ data: repoData("aaa") });
-    expect(await other.prisma.repo.count()).toBe(0);
-    await other.dispose();
+    try {
+      await db.prisma.repo.create({ data: repoData("aaa") });
+      expect(await other.prisma.repo.count()).toBe(0);
+    } finally {
+      await other.dispose();
+    }
+  });
+
+  it("resolves unqualified raw SQL inside the test schema", async () => {
+    const own = await createTestDb();
+    try {
+      await own.prisma.repo.create({ data: repoData("raw") });
+      const rows = await own.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "Repo"`;
+      expect(rows[0]?.n).toBe(1);
+    } finally {
+      await own.dispose();
+    }
   });
 
   it("rejects a second open session for the same worktree", async () => {
     const repo = await db.prisma.repo.create({ data: repoData("bbb") });
     await db.prisma.session.create({ data: sessionData(repo.id, "d:/w/a") });
-    await expect(db.prisma.session.create({ data: sessionData(repo.id, "d:/w/a") })).rejects.toThrow();
+    // P2002 meta (observed): { modelName: "Session", driverAdapterError.cause: { kind: "UniqueConstraintViolation",
+    // originalCode: "23505", constraint: { fields: ["\"worktreePath\""] } } } -- fields are quoted column names.
+    await expect(db.prisma.session.create({ data: sessionData(repo.id, "d:/w/a") })).rejects.toMatchObject({
+      code: "P2002",
+    });
     await db.prisma.session.create({ data: { ...sessionData(repo.id, "d:/w/a"), status: "clean" } });
   });
 
   it("rejects a second active/blocked claim for the same worktree", async () => {
     const repo = await db.prisma.repo.create({ data: repoData("ccc") });
     const wt = "d:/w/a";
+    // P2002 meta (observed): { modelName: "Feature", driverAdapterError.cause: { kind: "UniqueConstraintViolation",
+    // originalCode: "23505", constraint: { fields: ["\"claimWorktree\""] } } } -- note: no meta.target.
     await db.prisma.feature.create({ data: { ...featureData(repo.id, "F01"), state: "active", claimWorktree: wt } });
     await expect(
       db.prisma.feature.create({ data: { ...featureData(repo.id, "F02"), state: "blocked", claimWorktree: wt } }),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "P2002" });
     await db.prisma.feature.create({ data: { ...featureData(repo.id, "F03"), state: "passing", claimWorktree: wt } });
   });
 });
