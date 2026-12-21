@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promises as fs, realpath } from "node:fs";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -64,7 +65,8 @@ export async function createGitRepo(
     await git(["config", "user.name", "Harness Test"]);
     await git(["config", "user.email", "harness-test@example.invalid"]);
     await git(["config", "commit.gpgsign", "false"]);
-    await commit({ "README.md": "# fixture\n" }, "initial commit");
+    // Unique message per fixture: same-second commits otherwise share a SHA (1s timestamp resolution).
+    await commit({ "README.md": "# fixture\n" }, `initial commit ${randomUUID()}`);
   } catch (e) {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
     throw e;

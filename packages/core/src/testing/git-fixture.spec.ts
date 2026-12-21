@@ -11,3 +11,15 @@ it("creates a repo, commits and adds a worktree in a path with spaces and unicod
     await repo.dispose();
   }
 });
+
+it("gives each fixture a unique root commit even when created in the same second", async () => {
+  const [a, b] = await Promise.all([createGitRepo(), createGitRepo()]);
+  try {
+    const rootA = await a.git(["rev-list", "--max-parents=0", "HEAD"]);
+    const rootB = await b.git(["rev-list", "--max-parents=0", "HEAD"]);
+    expect(rootA).not.toBe(rootB);
+  } finally {
+    await a.dispose();
+    await b.dispose();
+  }
+});
