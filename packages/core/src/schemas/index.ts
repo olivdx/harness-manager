@@ -1,12 +1,52 @@
 import { z } from "zod";
+import { HarnessError } from "../errors.js";
+
+/** One day. Node timers above 2^31-1 ms fire after 1 ms, so an unbounded timeout would end a run at once. */
+export const MAX_TIMEOUT_SEC = 86400;
+const TimeoutSecSchema = z.number().int().positive().max(MAX_TIMEOUT_SEC);
 
 export const CheckCommandSchema = z.object({
   name: z.string().min(1),
   command: z.string().min(1),
-  timeoutSec: z.number().int().positive().optional(),
+  timeoutSec: TimeoutSecSchema.optional(),
   exclusive: z.boolean().default(false),
 });
 export type CheckCommand = z.infer<typeof CheckCommandSchema>;
+
+const notEmpty = (field: string) =>
+  `${field} must not be empty: a guard cannot be disabled (omit the field to keep the defaults)`;
+
+/** A regex source that must compile with `flags`; the issue names the pattern. */
+function regexSource(what: string, flags: string) {
+  return z
+    .string()
+    .min(1, `${what} must be a non-empty string`)
+    .superRefine((p, ctx) => {
+      try {
+        new RegExp(p, flags);
+      } catch (e) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${what} ${JSON.stringify(p)} is not a valid regular expression: ${(e as Error).message}`,
+        });
+      }
+    });
+}
+
+const nonBlank = (what: string) => z.string().refine((s) => s.trim().length > 0, `${what} must be a non-empty string`);
+
+/** Replaces the default debug/leftover patterns (domain/scan.ts) for the handoff `debug` check. */
+export const DebugPatternSchema = z.object({
+  pattern: regexSource("debug pattern", ""),
+  extensions: z.array(nonBlank("debug pattern extension")).min(1, notEmpty("extensions")).optional(),
+});
+
+/** Each present key replaces that default list (spec §12.4). */
+export const TraceGuardSchema = z.object({
+  files: z.array(nonBlank("trace guard file glob")).min(1, notEmpty("traceGuard.files")).optional(),
+  commits: z.array(regexSource("trace guard commit pattern", "im")).min(1, notEmpty("traceGuard.commits")).optional(),
+});
+export type TraceGuard = z.infer<typeof TraceGuardSchema>;
 
 export const RepoConfigInputSchema = z.object({
   name: z.string().min(1),
@@ -16,6 +56,8 @@ export const RepoConfigInputSchema = z.object({
   checkCommands: z.array(CheckCommandSchema).default([]),
   mainBranch: z.string().optional(),
   shell: z.string().optional(),
+  debugPatterns: z.array(DebugPatternSchema).min(1, notEmpty("debugPatterns")).optional(),
+  traceGuard: TraceGuardSchema.optional(),
 });
 export type RepoConfigInput = z.infer<typeof RepoConfigInputSchema>;
 
@@ -34,7 +76,7 @@ export const FeatureInputObject = z.object({
   behavior: z.string().min(1),
   verification: z.string().min(1),
   dependsOn: z.array(FeatureKeySchema).optional(),
-  timeoutSec: z.number().int().positive().optional(),
+  timeoutSec: TimeoutSecSchema.optional(),
   exclusive: z.boolean().optional(),
   state: z.enum(["not_started", "blocked"]).default("not_started"),
   blockedReason: z.string().optional(),
@@ -98,3 +140,16 @@ export const HandoffInputSchema = HandoffInputObject.refine((h) => !h.force || !
     path: ["reason"],
   });
 export type HandoffInput = z.infer<typeof HandoffInputSchema>;
+
+/** Parses `value` with `schema`; a mismatch becomes HarnessError(VALIDATION) listing every issue. */
+export function parseInput<S extends z.ZodTypeAny>(schema: S, value: unknown, what: string): z.output<S> {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data as z.output<S>;
+  const issues = r.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message));
+  throw new HarnessError({
+    code: "VALIDATION",
+    error: `Invalid ${what}: ${issues.join("; ")}`,
+    why: "The input does not satisfy the expected shape.",
+    fix: "Correct the listed fields and retry.",
+  });
+}

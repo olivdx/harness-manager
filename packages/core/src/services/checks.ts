@@ -23,7 +23,7 @@ import {
 } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
 import { lastLines } from "../runner/exec.js";
-import type { CheckCommand, HandoffInput } from "../schemas/index.js";
+import { DebugPatternSchema, TraceGuardSchema, type CheckCommand, type HandoffInput } from "../schemas/index.js";
 import { recordEvent } from "./events.js";
 import type { FeatureService } from "./features.js";
 import type { RepoService } from "./repos.js";
@@ -55,10 +55,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function isStringArray(v: unknown): v is string[] {
-  return Array.isArray(v) && v.every((x) => typeof x === "string");
-}
-
 function parseCheckCommands(v: unknown): CheckCommand[] {
   if (!Array.isArray(v)) return [];
   return v.filter(
@@ -66,19 +62,20 @@ function parseCheckCommands(v: unknown): CheckCommand[] {
   );
 }
 
+// Stored config is validated on write; these re-check it with the same schemas so a row written
+// before that validation (or by hand) falls back to the defaults instead of disabling a guard.
 function parseDebugPatterns(v: unknown): DebugPattern[] {
-  if (!Array.isArray(v) || v.length === 0) return DEFAULT_DEBUG_PATTERNS;
-  const ok = v.every(
-    (p) => isRecord(p) && typeof p.pattern === "string" && (p.extensions === undefined || isStringArray(p.extensions)),
-  );
-  return ok ? (v as DebugPattern[]) : DEFAULT_DEBUG_PATTERNS;
+  const r = DebugPatternSchema.array().min(1).safeParse(v);
+  return r.success ? r.data : DEFAULT_DEBUG_PATTERNS;
 }
 
 function parseTraceGuard(v: unknown): { files: string[]; commits: string[] } {
   const g = isRecord(v) ? v : {};
+  const files = TraceGuardSchema.shape.files.safeParse(g.files);
+  const commits = TraceGuardSchema.shape.commits.safeParse(g.commits);
   return {
-    files: isStringArray(g.files) ? g.files : DEFAULT_TRACE_FILE_GLOBS,
-    commits: isStringArray(g.commits) ? g.commits : DEFAULT_TRACE_COMMIT_PATTERNS,
+    files: files.success && files.data ? files.data : DEFAULT_TRACE_FILE_GLOBS,
+    commits: commits.success && commits.data ? commits.data : DEFAULT_TRACE_COMMIT_PATTERNS,
   };
 }
 

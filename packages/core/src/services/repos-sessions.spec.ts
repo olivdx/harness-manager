@@ -111,6 +111,32 @@ describe("RepoService", () => {
     expect(up.setupCommand).toBe("pnpm i");
     expect(await repos.mainBranch(up, (await repos.resolve(g.dir)).info)).toBe("main");
   });
+
+  it("stores debugPatterns and traceGuard, and rejects invalid ones with VALIDATION", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, {
+      name: "r6", hardConstraints: [], checkCommands: [], traceGuard: { files: ["**/AGENTS.md"] },
+    });
+    expect(repo.traceGuard).toEqual({ files: ["**/AGENTS.md"] });
+    expect(repo.debugPatterns).toEqual([]);
+    const up = await repos.updateConfig(repo, { debugPatterns: [{ pattern: "breakpoint\\(", extensions: ["py"] }] });
+    expect(up.debugPatterns).toEqual([{ pattern: "breakpoint\\(", extensions: ["py"] }]);
+    expect(up.traceGuard).toEqual({ files: ["**/AGENTS.md"] });
+
+    const bad = await repos.updateConfig(repo, { debugPatterns: [{ pattern: "print(" }] }).catch((e: unknown) => e);
+    expect(bad).toBeInstanceOf(HarnessError);
+    expect((bad as HarnessError).code).toBe("VALIDATION");
+    expect((bad as HarnessError).error).toContain("print(");
+    expect(await codeOf(repos.updateConfig(repo, { traceGuard: { files: [] } }))).toBe("VALIDATION");
+    expect(await codeOf(repos.updateConfig(repo, { traceGuard: { commits: ["(x"] } }))).toBe("VALIDATION");
+    const g2 = await fixture();
+    expect(await codeOf(repos.init(g2.dir, { name: "r7", hardConstraints: [], checkCommands: [], debugPatterns: [] }))).toBe(
+      "VALIDATION",
+    );
+    const stored = await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } });
+    expect(stored.debugPatterns).toEqual([{ pattern: "breakpoint\\(", extensions: ["py"] }]);
+  });
 });
 
 describe("SessionService", () => {

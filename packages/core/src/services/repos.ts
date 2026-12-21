@@ -3,12 +3,20 @@ import type { Prisma, Repo } from "../generated/prisma/client.js";
 import { DEFAULT_AGENTS } from "../domain/default-agents.js";
 import { detectMainBranch, inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
-import type { RepoConfigInput, RepoConfigPatch } from "../schemas/index.js";
+import {
+  parseInput,
+  RepoConfigInputSchema,
+  RepoConfigPatchSchema,
+  type RepoConfigInput,
+  type RepoConfigPatch,
+} from "../schemas/index.js";
 
 export class RepoService {
   constructor(private readonly deps: HarnessDeps) {}
 
-  async init(repoRoot: string, input: RepoConfigInput): Promise<Repo> {
+  async init(repoRoot: string, raw: RepoConfigInput): Promise<Repo> {
+    // Validated here too (not only at the tool boundary): repo-supplied regexes must compile and guards stay on.
+    const input = parseInput(RepoConfigInputSchema, raw, "repo config");
     const info = await inspectWorktree(repoRoot);
     const existing = await this.deps.prisma.repo.findUnique({ where: { rootCommit: info.rootCommit } });
     if (existing) throw alreadyRegistered(existing);
@@ -26,6 +34,8 @@ export class RepoService {
             setupCommand: input.setupCommand ?? null,
             checkCommands: (input.checkCommands ?? []) as Prisma.InputJsonValue,
             shell: input.shell ?? null,
+            ...(input.debugPatterns !== undefined ? { debugPatterns: input.debugPatterns as Prisma.InputJsonValue } : {}),
+            ...(input.traceGuard !== undefined ? { traceGuard: input.traceGuard as Prisma.InputJsonValue } : {}),
           },
         });
         await tx.repoNotes.create({ data: { repoId: repo.id } });
@@ -90,7 +100,8 @@ export class RepoService {
     });
   }
 
-  async updateConfig(repo: Repo, patch: RepoConfigPatch): Promise<Repo> {
+  async updateConfig(repo: Repo, raw: RepoConfigPatch): Promise<Repo> {
+    const patch = parseInput(RepoConfigPatchSchema, raw, "repo config patch");
     const data: Prisma.RepoUpdateInput = {};
     if (patch.name !== undefined) data.name = patch.name;
     if (patch.description !== undefined) data.description = patch.description;
@@ -99,6 +110,8 @@ export class RepoService {
     if (patch.checkCommands !== undefined) data.checkCommands = patch.checkCommands as Prisma.InputJsonValue;
     if (patch.mainBranch !== undefined) data.mainBranch = patch.mainBranch;
     if (patch.shell !== undefined) data.shell = patch.shell;
+    if (patch.debugPatterns !== undefined) data.debugPatterns = patch.debugPatterns as Prisma.InputJsonValue;
+    if (patch.traceGuard !== undefined) data.traceGuard = patch.traceGuard as Prisma.InputJsonValue;
     return this.deps.prisma.repo.update({ where: { id: repo.id }, data });
   }
 

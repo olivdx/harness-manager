@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentInputSchema,
+  CheckCommandSchema,
   DocInputSchema,
   FeatureInputObject,
   FeatureInputSchema,
@@ -43,6 +44,50 @@ describe("input schemas", () => {
   it("handoff force requires a reason", () => {
     expect(HandoffInputSchema.safeParse({ summary: "s", force: true }).success).toBe(false);
     expect(HandoffInputSchema.safeParse({ summary: "s", force: true, reason: "r" }).success).toBe(true);
+  });
+
+  it("caps timeoutSec at one day", () => {
+    const check = (timeoutSec: number) => CheckCommandSchema.safeParse({ name: "t", command: "pnpm test", timeoutSec }).success;
+    expect(check(86400)).toBe(true);
+    expect(check(86401)).toBe(false);
+    const feature = (timeoutSec: number) =>
+      FeatureInputSchema.safeParse({ key: "F01", behavior: "b", verification: "v", timeoutSec }).success;
+    expect(feature(86400)).toBe(true);
+    expect(feature(86401)).toBe(false);
+    expect(FeatureInputObject.shape.timeoutSec.safeParse(2 ** 31).success).toBe(false);
+  });
+
+  it("accepts debugPatterns and traceGuard overrides on create and patch", () => {
+    const value = {
+      debugPatterns: [{ pattern: "\\bbreakpoint\\(", extensions: ["py"] }, { pattern: "XXX" }],
+      traceGuard: { files: ["**/AGENTS.md"], commits: ["^co-authored-by:.*claude"] },
+    };
+    expect(RepoConfigInputSchema.parse({ name: "n", ...value })).toMatchObject(value);
+    expect(RepoConfigPatchSchema.parse(value)).toEqual(value);
+    expect(RepoConfigPatchSchema.parse({ traceGuard: {} })).toEqual({ traceGuard: {} });
+  });
+
+  it("rejects invalid regexes, naming the pattern", () => {
+    const debug = RepoConfigPatchSchema.safeParse({ debugPatterns: [{ pattern: "console.log(" }] });
+    expect(debug.success).toBe(false);
+    expect(JSON.stringify(debug.error!.issues)).toContain("console.log(");
+    const commit = RepoConfigPatchSchema.safeParse({ traceGuard: { commits: ["[unclosed"] } });
+    expect(commit.success).toBe(false);
+    expect(JSON.stringify(commit.error!.issues)).toContain("[unclosed");
+  });
+
+  it("rejects empty arrays and empty globs: a guard cannot be disabled", () => {
+    for (const v of [
+      { debugPatterns: [] },
+      { debugPatterns: [{ pattern: "x", extensions: [] }] },
+      { traceGuard: { files: [] } },
+      { traceGuard: { commits: [] } },
+      { traceGuard: { files: [""] } },
+      { traceGuard: { files: ["  "] } },
+      { debugPatterns: [{ pattern: "" }] },
+    ]) {
+      expect(RepoConfigPatchSchema.safeParse(v).success, JSON.stringify(v)).toBe(false);
+    }
   });
 
   it("repo config defaults and doc slug validation", () => {

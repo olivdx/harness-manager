@@ -192,6 +192,28 @@ describe("ChecksService.handoff", () => {
     expect(r.closed).toBe(false);
   }, 60_000);
 
+  it("honours debugPatterns set through updateConfig", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    const repos = new RepoService({ prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() });
+    env.repo = await repos.updateConfig(env.repo, { debugPatterns: [{ pattern: "\\bbreakpoint\\(", extensions: ["py"] }] });
+    await commitIn(env, w.dir, { "a.py": "breakpoint()\n", "b.ts": "// TODO: legit, tracked in the issue tracker\n" }, "add");
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(names(r)).toEqual(["debug"]);
+    expect(r.issues[0]!.error).toContain("a.py");
+    expect(r.issues[0]!.error).not.toContain("b.ts");
+  }, 60_000);
+
+  it("falls back to the default guards when stored overrides are empty or invalid", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    await env.setRepo({ debugPatterns: [{ pattern: "console.log(" }], traceGuard: { files: [], commits: ["[x"] } });
+    await commitIn(env, w.dir, { "a.ts": "console.log(1)\n", "AGENTS.md": "x" }, "add\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(names(r).sort()).toEqual(["debug", "trace_commits", "trace_files"]);
+    expect(r.issues.find((i) => i.check === "debug")!.error).toContain("a.ts");
+  }, 60_000);
+
   it("flags a Co-Authored-By trace commit (trace_commits)", async () => {
     const env = await setup();
     const w = await claimed(env);
