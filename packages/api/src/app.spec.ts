@@ -1,70 +1,175 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { execSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { getPrisma, HarnessService } from "@harness/core";
-import { buildApp } from "./app";
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHarness, getPrisma, type Harness } from "@harness/core";
+import { createTestDb, type TestDb } from "@harness/core/testing";
+import { buildApp } from "./app.js";
 
-let workDir: string;
-let prisma: ReturnType<typeof getPrisma>;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let repoPath: string;
+let db: TestDb;
+let harness: Harness;
+let app: FastifyInstance;
+let repoId: string;
+let emptyRepoId: string;
+let featureId: string;
+let sessionId: string;
+let runId: string;
+
+async function get(url: string) {
+  const res = await app.inject({ method: "GET", url });
+  return { status: res.statusCode, body: res.json() };
+}
 
 beforeAll(async () => {
-  workDir = await mkdtemp(join(tmpdir(), "hm-api-"));
-  const dbUrl = `file:${join(workDir, "test.db")}`;
-  execSync("pnpm exec prisma db push", { env: { ...process.env, HARNESS_DB_URL: dbUrl }, stdio: "ignore" });
-  prisma = getPrisma(dbUrl);
-  app = await buildApp(new HarnessService(prisma), prisma);
+  db = await createTestDb();
+  harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
+  app = await buildApp(harness);
+  const p = db.prisma;
+  const mk = (n: string) => p.repo.create({ data: { rootCommit: randomUUID(), name: n, localPath: `/tmp/${n}` } });
+  repoId = (await mk("seeded")).id;
+  emptyRepoId = (await mk("empty")).id;
+  const f = await p.feature.create({
+    data: { repoId, key: "F01", behavior: "does a thing", verification: "true", state: "active" },
+  });
+  featureId = f.id;
+  sessionId = (
+    await p.session.create({
+      data: { repoId, worktreePath: "/tmp/seeded", branch: "b", startCommit: "abc", pid: 1 },
+    })
+  ).id;
+  runId = (
+    await p.verificationRun.create({
+      data: {
+        repoId,
+        featureId,
+        kind: "feature",
+        status: "passed",
+        command: "true",
+        cwd: "/tmp/seeded",
+        branch: "b",
+        commitSha: "abc",
+        dirty: false,
+        finishedAt: new Date(),
+      },
+    })
+  ).id;
+  await p.document.create({ data: { repoId, kind: "spec", slug: "intro", title: "Intro", body: "# Hello body" } });
 });
+
 afterAll(async () => {
   await app.close();
-  await prisma.$disconnect();
-  await rm(workDir, { recursive: true, force: true });
+  await harness.shutdown();
+  await db.dispose();
 });
-beforeEach(() => { repoPath = `/projects/api-test-${Date.now()}`; });
 
-describe("API", () => {
-  it("POST /repos registers + scaffolds, GET /repos lists it", async () => {
-    const post = await app.inject({ method: "POST", url: "/repos", payload: { path: repoPath, name: "demo" } });
-    expect(post.statusCode).toBe(201);
-    const list = await app.inject({ method: "GET", url: "/repos" });
-    expect(list.json().some((r: { path: string }) => r.path === repoPath)).toBe(true);
+describe("global routes", () => {
+  it("/health reports ok and db", async () => {
+    expect(await get("/health")).toEqual({ status: 200, body: { ok: true, db: true } });
   });
-
-  it("GET /repos/:id/features returns features after service write", async () => {
-    const post = await app.inject({ method: "POST", url: "/repos", payload: { path: repoPath, name: "demo" } });
-    const id = post.json().id;
-    await new HarnessService(prisma).upsertFeature(repoPath, { id: "F01", behavior: "b", verification: "t", state: "active" });
-    const res = await app.inject({ method: "GET", url: `/repos/${id}/features` });
-    expect(res.json().map((f: { featureId: string }) => f.featureId)).toContain("F01");
+  it("/live returns an agents array", async () => {
+    const { status, body } = await get("/live");
+    expect(status).toBe(200);
+    expect(Array.isArray(body.agents)).toBe(true);
+    expect(Array.isArray(body.runs)).toBe(true);
   });
-
-  it("POST /repos accepts a logical path that does not exist on disk", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/repos",
-      payload: { path: "/projects/socmint", name: "socmint" },
-    });
-    expect(res.statusCode).toBe(201);
-    expect(res.json().path).toBe("/projects/socmint");
+  it("/sessions/:id returns events; unknown → 404", async () => {
+    const ok = await get(`/sessions/${sessionId}`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.id).toBe(sessionId);
+    expect(Array.isArray(ok.body.events)).toBe(true);
+    expect(ok.body.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(await get("/sessions/nope")).toEqual({ status: 404, body: { error: "session not found" } });
   });
-
-  it("GET /repos/:id returns repo config fields", async () => {
-    const post = await app.inject({
-      method: "POST",
-      url: "/repos",
-      payload: { path: "/projects/config-test", name: "config-test" },
-    });
-    const id = post.json().id;
-    const res = await app.inject({ method: "GET", url: `/repos/${id}` });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().name).toBe("config-test");
+  it("/runs/:id returns featureKey; unknown → 404", async () => {
+    const ok = await get(`/runs/${runId}`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.featureKey).toBe("F01");
+    expect(await get("/runs/nope")).toEqual({ status: 404, body: { error: "run not found" } });
   });
+  it("/features/:id/timeline lists runs; unknown → 404", async () => {
+    const ok = await get(`/features/${featureId}/timeline`);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toHaveLength(1);
+    expect(await get("/features/nope/timeline")).toEqual({ status: 404, body: { error: "feature not found" } });
+  });
+});
 
-  it("returns 404 for an unknown repo id", async () => {
-    const res = await app.inject({ method: "GET", url: "/repos/nope/features" });
-    expect(res.statusCode).toBe(404);
+describe("repo routes", () => {
+  it("/repos lists a seeded repo with counts", async () => {
+    const { status, body } = await get("/repos");
+    expect(status).toBe(200);
+    const r = body.find((x: { id: string }) => x.id === repoId);
+    expect(r).toMatchObject({ name: "seeded", tasksTotal: 1, tasksDone: 0, agentsLive: 1 });
+  });
+  it("/repos/:id returns detail; unknown → 404", async () => {
+    const ok = await get(`/repos/${repoId}`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.queue.active).toBe(1);
+    expect(await get("/repos/nope")).toEqual({ status: 404, body: { error: "repo not found" } });
+  });
+  it("repo-scoped routes 404 for an unknown repo", async () => {
+    for (const s of ["live", "features", "stats/runs", "notes", "decisions", "agents", "docs", "docs/intro", "sessions"]) {
+      expect(await get(`/repos/nope/${s}`), s).toEqual({ status: 404, body: { error: "repo not found" } });
+    }
+  });
+  it("an existing repo with no data returns empty/zeros", async () => {
+    expect((await get(`/repos/${emptyRepoId}/features`)).body).toEqual([]);
+    expect((await get(`/repos/${emptyRepoId}/sessions`)).body).toEqual([]);
+    expect((await get(`/repos/${emptyRepoId}/decisions`)).body).toEqual([]);
+    expect((await get(`/repos/${emptyRepoId}/agents`)).body).toEqual([]);
+    expect((await get(`/repos/${emptyRepoId}/docs`)).body).toEqual([]);
+    expect((await get(`/repos/${emptyRepoId}/notes`)).body).toMatchObject({ knownIssues: [], nextSteps: [], updatedAt: null });
+    expect((await get(`/repos/${emptyRepoId}/live`)).body).toEqual({ agents: [], runs: [] });
+  });
+  it("/repos/:id/features, sessions list seeded data", async () => {
+    expect((await get(`/repos/${repoId}/features`)).body[0]).toMatchObject({ key: "F01", state: "active" });
+    expect((await get(`/repos/${repoId}/sessions`)).body[0].id).toBe(sessionId);
+    expect((await get(`/repos/${repoId}/live`)).body.agents).toHaveLength(1);
+  });
+  it("stats/runs defaults to 14 days and accepts 30", async () => {
+    const d14 = await get(`/repos/${repoId}/stats/runs`);
+    expect(d14.body).toHaveLength(14);
+    expect(d14.body.reduce((n: number, d: { passed: number }) => n + d.passed, 0)).toBe(1);
+    expect((await get(`/repos/${repoId}/stats/runs?days=30`)).body).toHaveLength(30);
+    expect((await get(`/repos/${repoId}/stats/runs?days=14`)).body).toHaveLength(14);
+  });
+  it("stats/runs rejects other days with 400", async () => {
+    for (const q of ["7", "abc", "14.0", "14&days=30", ""]) {
+      expect(await get(`/repos/${repoId}/stats/runs?days=${q}`), q).toEqual({
+        status: 400,
+        body: { error: "days must be 14 or 30" },
+      });
+    }
+  });
+  it("docs list omits body; /docs/:slug includes it; unknown slug → 404", async () => {
+    const list = await get(`/repos/${repoId}/docs`);
+    expect(list.body[0].slug).toBe("intro");
+    expect(list.body[0]).not.toHaveProperty("body");
+    expect((await get(`/repos/${repoId}/docs/intro`)).body.body).toBe("# Hello body");
+    expect(await get(`/repos/${repoId}/docs/zzz`)).toEqual({ status: 404, body: { error: "doc not found" } });
+  });
+  it("is GET-only", async () => {
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"] as const) {
+      expect((await app.inject({ method, url: "/repos" })).statusCode).toBe(404);
+    }
+  });
+});
+
+describe("database down", () => {
+  it("/health stays 200 with db:false; other routes are 503 without leaking details", async () => {
+    const url = "postgresql://harness:secret@127.0.0.1:1/harness";
+    const prisma = getPrisma(url);
+    const down = await buildApp(createHarness({ prisma, databaseUrl: url }));
+    try {
+      const health = await down.inject({ method: "GET", url: "/health" });
+      expect(health.statusCode).toBe(200);
+      expect(health.json()).toEqual({ ok: true, db: false });
+      const repos = await down.inject({ method: "GET", url: "/repos" });
+      expect(repos.statusCode).toBe(503);
+      expect(repos.json()).toEqual({ error: "database unavailable" });
+      expect(repos.body).not.toContain("secret");
+    } finally {
+      await down.close();
+      await prisma.$disconnect();
+    }
   });
 });
