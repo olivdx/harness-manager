@@ -121,6 +121,10 @@ describe("ChecksService.readiness", () => {
     const bad = await env.checks.readiness(env.repo, env.main.info, env.main.session);
     expect(bad.ready).toBe(false);
     expect(names(bad)).toContain("trace_files");
+    const tf = bad.issues.find((i) => i.check === "trace_files")!;
+    expect(tf.fix).toContain("git rm <file>");
+    expect(tf.fix).toContain(".git/info/exclude");
+    expect(tf.fix).toContain("Do not use `.gitignore`");
     expect((await db.prisma.repo.findUniqueOrThrow({ where: { id: env.repo.id } })).status).toBe("initializing");
 
     await env.git.git(["rm", "AGENTS.md"]);
@@ -138,6 +142,7 @@ describe("ChecksService.readiness", () => {
     const r = await env.checks.readiness(env.repo, env.main.info, env.main.session);
     expect(r.ready).toBe(false);
     expect(names(r)).toContain("features");
+    expect(r.issues.find((i) => i.check === "features")!.fix).toContain("harness_upsert_feature");
   }, 60_000);
 
   it("reports a failing setup and skips the check commands", async () => {
@@ -154,6 +159,7 @@ describe("ChecksService.readiness", () => {
     await addFeatures(env, 3);
     const r = await env.checks.readiness(env.repo, env.main.info, env.main.session);
     expect(names(r)).toContain("checks");
+    expect(r.issues.find((i) => i.check === "checks")!.fix).toContain("harness_update_config");
   }, 60_000);
 
   it("never downgrades an already-ready repo", async () => {
@@ -173,6 +179,7 @@ describe("ChecksService.handoff", () => {
     expect(r.clean).toBe(false);
     expect(r.closed).toBe(false);
     expect(names(r)).toContain("clean_tree");
+    expect(r.issues.find((i) => i.check === "clean_tree")!.fix).toContain(".git/info/exclude");
     expect(r.session.status).toBe("open");
   }, 60_000);
 
@@ -191,6 +198,9 @@ describe("ChecksService.handoff", () => {
     await commitIn(env, w.dir, { "b.txt": "b" }, "add b\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
     const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
     expect(names(r)).toContain("trace_commits");
+    const fix = r.issues.find((i) => i.check === "trace_commits")!.fix;
+    expect(fix).toContain(`git reset --soft ${w.session.startCommit}`);
+    expect(fix).not.toContain("rebase -i");
   }, 60_000);
 
   it("requires a pauseNote for an active claim and saves it when given", async () => {

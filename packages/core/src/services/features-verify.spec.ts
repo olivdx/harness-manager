@@ -78,6 +78,16 @@ async function code(p: Promise<unknown>): Promise<string> {
   return "OK";
 }
 
+async function err(p: Promise<unknown>): Promise<HarnessError> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HarnessError) return e;
+    throw e;
+  }
+  throw new Error("expected a HarnessError");
+}
+
 /** Gets F01 to `passing` on `feat/a`. */
 async function passing(env: Env) {
   const w = await claimed(env, "F01", "feat/a", "wa");
@@ -135,6 +145,29 @@ describe("FeatureService.verify", () => {
     await env.features.upsert(env.repo, env.main.session, { key: "F02", behavior: "b", verification: VERIFY, state: "not_started" } as never);
     expect(await code(env.features.verify(env.repo, other.info, other.session, "F02", 5))).toBe("INVALID_STATE");
     expect(await code(env.features.verify(env.repo, other.info, other.session, "F99", 5))).toBe("NOT_FOUND");
+  }, 60_000);
+
+  it("names the real state when this worktree holds a blocked task, or the task is merged", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await env.features.release(env.repo, w.info, w.session, "F01", "blocked", "needs api key");
+    const b = await err(env.features.verify(env.repo, w.info, w.session, "F01", 5));
+    expect(b.code).toBe("INVALID_STATE");
+    expect(b.error).toContain("blocked");
+    expect(b.error).toContain("needs api key");
+    expect(b.fix).toContain("harness_release_task");
+    expect(b.fix).toContain("new worktree");
+    expect(b.fix).toContain("main");
+    expect(b.fix).not.toContain("Claim the task first");
+
+    await db.prisma.feature.updateMany({
+      where: { repoId: env.repo.id, key: "F01" },
+      data: { state: "merged", claimWorktree: null, claimBranch: null, claimedAt: null },
+    });
+    const m = await err(env.features.verify(env.repo, w.info, w.session, "F01", 5));
+    expect(m.error).toContain("merged");
+    expect(m.error).toContain("nothing to verify");
+    expect(m.fix).not.toContain("Claim the task first");
   }, 60_000);
 
   it("flags a regression when a passing task is re-verified and fails, and clears it on a pass", async () => {

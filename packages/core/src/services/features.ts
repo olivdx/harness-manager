@@ -179,7 +179,9 @@ export class FeatureService {
         code: "NOT_READY",
         error: "The repo is not ready; tasks cannot be claimed yet.",
         why: "Claims are only allowed once the repo's setup and baseline checks have passed (status ready).",
-        fix: "Finish repo initialization (harness_init / harness_run_checks) until the repo is ready, then retry.",
+        fix:
+          "Run harness_check_readiness and fix what it reports (check commands via harness_update_config, " +
+          "features via harness_upsert_feature) until it reports ready, then retry the claim.",
       });
     }
     const branch = info.branch;
@@ -321,7 +323,7 @@ export class FeatureService {
         code: "INVALID_STATE",
         error: `${key} is ${f.state}; only active or blocked tasks can be released.`,
         why: "Release gives back a task that is currently held by a worktree.",
-        fix: "Use harness_reopen_task for passing/merged tasks, or claim it if it is not_started.",
+        fix: "Use harness_reopen_feature for passing/merged tasks, or claim it if it is not_started.",
       });
     }
     const unclaimedBlocked = f.state === "blocked" && f.claimWorktree === null;
@@ -424,19 +426,7 @@ export class FeatureService {
       });
     }
     if ((f.state !== "active" && f.state !== "passing") || f.claimWorktree !== info.worktreePath) {
-      const holder = f.claimWorktree;
-      throw new HarnessError({
-        code: "INVALID_STATE",
-        error:
-          holder !== null && holder !== info.worktreePath
-            ? `${key} is held by ${holder}, not by this worktree.`
-            : `${key} is ${f.state} and is not claimed by this worktree.`,
-        why: "Only the worktree that holds a task can verify it, so the result is for the code you are actually working on.",
-        fix:
-          holder !== null && holder !== info.worktreePath
-            ? `Run harness_verify_feature from ${holder}.`
-            : `Claim the task first (harness_claim_task ${key}), then verify it.`,
-      });
+      throw await this.cannotVerify(repo, info, f);
     }
     const runId = await this.runs.start({
       kind: "feature",
@@ -451,6 +441,45 @@ export class FeatureService {
     });
     const run = await this.runs.wait(runId, waitSec);
     return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }) };
+  }
+
+  /** The refusal for a verify outside an active/passing claim of this worktree, naming the task's real state. */
+  private async cannotVerify(repo: Repo, info: WorktreeInfo, f: Feature): Promise<HarnessError> {
+    const holder = f.claimWorktree;
+    const why = "Only the worktree that holds a task can verify it, so the result is for the code you are actually working on.";
+    if (holder !== null && holder !== info.worktreePath) {
+      return new HarnessError({
+        code: "INVALID_STATE",
+        error: `${f.key} is held by ${holder}, not by this worktree.`,
+        why,
+        fix: `Run harness_verify_feature from ${holder}.`,
+      });
+    }
+    if (f.state === "blocked") {
+      const main = await this.repos.mainBranch(repo, info);
+      return new HarnessError({
+        code: "INVALID_STATE",
+        error: `${f.key} is blocked${f.blockedReason ? ` (${f.blockedReason})` : ""}; a blocked task is not verified.`,
+        why: "A blocked task waits on something outside the code; verifying it cannot move it forward.",
+        fix:
+          `Resolve the blocker, then release ${f.key} to not_started with harness_release_task and claim it again; ` +
+          `or open a new worktree (and branch from ${main}) for another task.`,
+      });
+    }
+    if (f.state === "merged") {
+      return new HarnessError({
+        code: "INVALID_STATE",
+        error: `${f.key} is already merged; there is nothing to verify.`,
+        why: "A merged task is finished.",
+        fix: `Claim the next task with harness_claim_task, or call harness_reopen_feature for ${f.key} with a reason if it regressed.`,
+      });
+    }
+    return new HarnessError({
+      code: "INVALID_STATE",
+      error: `${f.key} is ${f.state} and is not claimed by this worktree.`,
+      why,
+      fix: `Claim the task first (harness_claim_task ${f.key}), then verify it.`,
+    });
   }
 
   /**

@@ -61,6 +61,15 @@ async function code(p: Promise<unknown>): Promise<string> {
   }
   return "OK";
 }
+async function err(p: Promise<unknown>): Promise<HarnessError> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HarnessError) return e;
+    throw e;
+  }
+  throw new Error("expected a HarnessError");
+}
 async function eventNames(sessionId: string): Promise<string[]> {
   const rows = await db.prisma.sessionEvent.findMany({ where: { sessionId, kind: "state_change" }, orderBy: { at: "asc" } });
   return rows.map((r) => r.name);
@@ -127,7 +136,12 @@ describe("FeatureService claim rules", () => {
     const { session } = await env.main();
     const w = await env.wt("feat/a", "wa");
     await feat(env, session, "F01");
-    expect(await code(env.features.claim(env.repo, w.info, w.session))).toBe("NOT_READY");
+    const e = await err(env.features.claim(env.repo, w.info, w.session));
+    expect(e.code).toBe("NOT_READY");
+    expect(e.fix).toContain("harness_check_readiness");
+    expect(e.fix).toContain("harness_update_config");
+    expect(e.fix).toContain("harness_upsert_feature");
+    expect(e.fix).not.toContain("harness_init");
   });
 
   it("refuses to claim on main and on master", async () => {
@@ -273,6 +287,9 @@ describe("FeatureService release / reopen / merged", () => {
     expect(merged.state).toBe("merged");
     expect(merged.mergedAt).not.toBeNull();
     expect(merged.claimWorktree).toBeNull();
+    const rel = await err(env.features.release(env.repo, a.info, a.session, "F01", "not_started", "x"));
+    expect(rel.code).toBe("INVALID_STATE");
+    expect(rel.fix).toContain("harness_reopen_feature");
     expect(await code(env.features.reopen(env.repo, session, "F01", "  "))).toBe("VALIDATION");
     const re = await env.features.reopen(env.repo, session, "F01", "regressed in prod");
     expect(re.state).toBe("not_started");

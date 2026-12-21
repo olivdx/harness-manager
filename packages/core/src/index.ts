@@ -10,6 +10,7 @@ export { RunService, type RunView, type StartRunRequest } from "./services/runs.
 export { FeatureService, type FeatureView } from "./services/features.js";
 export { ChecksService, type Issue, type IssueCheck } from "./services/checks.js";
 export { OPERATING_RULES } from "./domain/operating-rules.js";
+export { HARNESS_TOOL_NAMES, type HarnessToolName } from "./domain/tool-names.js";
 export { DEFAULT_AGENTS } from "./domain/default-agents.js";
 export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_PATTERNS } from "./domain/scan.js";
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";

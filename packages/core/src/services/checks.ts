@@ -146,7 +146,7 @@ export class ChecksService {
       why: `Run ${run.id} ended ${run.status}${run.exitCode === null ? "" : ` (exit ${run.exitCode})`}.${tail ? `\nLast output:\n${tail}` : ""}`,
       fix:
         kind === "setup"
-          ? "Fix the setup command or the environment, then run the readiness check again."
+          ? "Fix the setup command or the environment, then run harness_check_readiness again."
           : "Fix the failure (run the command in your worktree), commit, and hand off again.",
     };
   }
@@ -156,7 +156,19 @@ export class ChecksService {
       check: "trace_files",
       error: `${files.length} AI-trace file(s) are tracked in git: ${examples(files)}`,
       why: "Managed repos must contain no traces of AI tooling; guidance lives in the central harness, never in the repo.",
-      fix: "Remove them from git (git rm --cached <file>, delete or untrack, commit) and keep them out of the repo.",
+      fix:
+        "Delete them from the repo (`git rm <file>`) and commit. If a tool needs the file locally, untrack it instead " +
+        "(`git rm --cached <file>`), list it in `.git/info/exclude` so it stays out of `git status`, and commit. " +
+        "Do not use `.gitignore`: it is tracked and would itself name the AI tool.",
+    };
+  }
+
+  private cleanTreeIssue(why: string, fix: string): Issue {
+    return {
+      check: "clean_tree",
+      error: "The working tree has uncommitted or untracked changes.",
+      why,
+      fix: `${fix} Local-only files that must stay untracked go in \`.git/info/exclude\` (not the tracked \`.gitignore\`).`,
     };
   }
 
@@ -186,7 +198,7 @@ export class ChecksService {
         check: "checks",
         error: "No check commands are configured.",
         why: "Readiness needs at least one command (tests, lint, build) that proves the baseline is healthy.",
-        fix: "Configure checkCommands via harness_init / the repo config.",
+        fix: "Configure checkCommands with harness_update_config, then run harness_check_readiness again.",
       });
     } else if (setupOk) {
       for (const c of checks) {
@@ -202,18 +214,18 @@ export class ChecksService {
         check: "features",
         error: `Not enough valid features: ${featureProblem}.`,
         why: `Readiness needs at least ${MIN_FEATURES} features, each with a meaningful verification command.`,
-        fix: "Add or fix features with harness_feature (a real verification command, not a trivial one).",
+        fix: "Add or fix features with harness_upsert_feature (a real verification command, not a trivial one).",
       });
     }
 
     // 4. clean tree
     if (await isDirty(info.worktreePath)) {
-      issues.push({
-        check: "clean_tree",
-        error: "The working tree has uncommitted or untracked changes.",
-        why: "Readiness is judged against a committed baseline.",
-        fix: "Commit or discard the changes, then run the readiness check again.",
-      });
+      issues.push(
+        this.cleanTreeIssue(
+          "Readiness is judged against a committed baseline.",
+          "Commit or discard the changes, then run harness_check_readiness again.",
+        ),
+      );
     }
 
     // 5. trace files
@@ -256,12 +268,12 @@ export class ChecksService {
 
     // 2. clean tree
     if (await isDirty(cwd)) {
-      issues.push({
-        check: "clean_tree",
-        error: "The working tree has uncommitted or untracked changes.",
-        why: "A handoff must leave every change committed so the next session starts from a known state.",
-        fix: "Commit (or discard) your changes, then call handoff again.",
-      });
+      issues.push(
+        this.cleanTreeIssue(
+          "A handoff must leave every change committed so the next session starts from a known state.",
+          "Commit (or discard) your changes, then call harness_handoff again.",
+        ),
+      );
     }
 
     // 3 + 4. claims and stale passes
@@ -272,7 +284,7 @@ export class ChecksService {
             check: "stale",
             error: `${f.key} passed earlier but the branch has moved since.`,
             why: "The recorded pass no longer reflects the current HEAD.",
-            fix: `Run harness_verify for ${f.key} again on the current HEAD, then hand off.`,
+            fix: `Run harness_verify_feature for ${f.key} again on the current HEAD, then hand off.`,
           });
         }
       } else if (f.state === "active") {
@@ -321,7 +333,9 @@ export class ChecksService {
           check: "trace_commits",
           error: `${hits.length} commit message line(s) carry AI attribution: ${examples(hits.map((h) => `${h.sha.slice(0, 7)} ${oneLine(h.line)}`))}`,
           why: "Managed repos must contain no traces of AI, including commit attribution.",
-          fix: "Reword the commits to drop the attribution (e.g. git rebase -i / git commit --amend) and hand off again.",
+          fix:
+            `Rewrite this session's commits without the attribution: run \`git reset --soft ${session.startCommit}\`, ` +
+            `then make one clean commit (\`git commit -m "<message>"\`) with no AI trailer, and hand off again.`,
         });
       }
     } catch (e) {

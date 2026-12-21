@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../generated/prisma/client.js";
 import { HarnessError } from "../errors.js";
@@ -12,6 +15,7 @@ import {
 } from "./scan.js";
 import { OPERATING_RULES } from "./operating-rules.js";
 import { DEFAULT_AGENTS } from "./default-agents.js";
+import { HARNESS_TOOL_NAMES } from "./tool-names.js";
 
 function codeOf(fn: () => void): string | undefined {
   try {
@@ -125,16 +129,44 @@ describe("DEFAULT_AGENTS", () => {
   });
 });
 
-const KNOWN_TOOLS = new Set([
-  "harness_init", "harness_relink", "harness_update_config", "harness_get_context", "harness_list_features",
-  "harness_upsert_feature", "harness_claim_task", "harness_release_task", "harness_reopen_feature",
-  "harness_mark_merged", "harness_verify_feature", "harness_run_checks", "harness_get_run",
-  "harness_check_readiness", "harness_update_notes", "harness_add_decision", "harness_list_decisions",
-  "harness_upsert_agent", "harness_save_doc", "harness_get_doc", "harness_list_docs", "harness_handoff",
-]);
-const tokens = (s: string) => s.match(/harness_[a-z_]+/g) ?? [];
+const KNOWN_TOOLS = new Set<string>(HARNESS_TOOL_NAMES);
+const tokens = (s: string) => s.match(/\bharness_[a-z_]+/g) ?? [];
+
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/** Production sources: no specs, no generated client, no test helpers. */
+function productionSources(dir = SRC): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (dir === SRC && (e.name === "generated" || e.name === "testing")) continue;
+      out.push(...productionSources(full));
+    } else if (e.name.endsWith(".ts") && !e.name.endsWith(".spec.ts")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
 
 describe("tool name consistency", () => {
+  it("has 22 unique tool names", () => {
+    expect(HARNESS_TOOL_NAMES).toHaveLength(22);
+    expect(KNOWN_TOOLS.size).toBe(22);
+  });
+
+  it("every harness_* token in production sources is a real tool", () => {
+    const files = productionSources();
+    expect(files.some((f) => f.endsWith(path.join("services", "features.ts")))).toBe(true);
+    const bad: string[] = [];
+    for (const f of files) {
+      // Non-tool tokens would be excluded here explicitly; production code has none today.
+      for (const t of tokens(readFileSync(f, "utf8"))) {
+        if (!KNOWN_TOOLS.has(t)) bad.push(`${path.relative(SRC, f)}: ${t}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
   it("only names real harness tools", () => {
     for (const a of DEFAULT_AGENTS) {
       for (const t of [...tokens(a.instructions), ...(a.tools ?? [])]) expect(KNOWN_TOOLS.has(t), `${a.key}: ${t}`).toBe(true);
