@@ -102,10 +102,11 @@ describe("findTraceCommits", () => {
         { sha: "2", message: "y\n\nCo-authored-by: Cursor <y>" },
         { sha: "3", message: "z\n\nCo-authored-by: Jane <z>" },
         { sha: "4", message: "w\n\nGenerated with [Claude Code](u)" },
+        { sha: "5", message: "v\n\nMade-with: Cursor" },
       ],
       DEFAULT_TRACE_COMMIT_PATTERNS,
     );
-    expect(r.map((x) => x.sha)).toEqual(["1", "2", "4"]);
+    expect(r.map((x) => x.sha)).toEqual(["1", "2", "4", "5"]);
     expect(r[0]!.line).toBe("Co-Authored-By: Claude <x>");
   });
 });

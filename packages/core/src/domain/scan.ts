@@ -25,6 +25,7 @@ export const DEFAULT_TRACE_FILE_GLOBS = [
 export const DEFAULT_TRACE_COMMIT_PATTERNS = [
   "^co-authored-by:.*(claude|cursor|copilot|anthropic|openai)",
   "generated with \\[claude code\\]",
+  "^made-with:.*cursor",
 ];
 
 function extOf(file: string): string {
