@@ -263,6 +263,64 @@ describe("ChecksService.handoff", () => {
     expect(runs).toHaveLength(0);
   }, 60_000);
 
+  it("does not blame the worker for main's commits merged into the branch", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    await commitIn(env, w.dir, { "mine.txt": "fine" }, "worker change");
+    await commitIn(
+      env,
+      env.git.dir,
+      { "user.ts": "console.log('user')\n// TODO later\n" },
+      "user work\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+    await env.git.git(["merge", "--no-edit", "main"], w.dir);
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(r.issues).toEqual([]);
+    expect(r.clean).toBe(true);
+  }, 60_000);
+
+  it("after a rebase onto main, flags only the worker's own lines and commits", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    await commitIn(env, w.dir, { "w.ts": "console.log('worker')\n" }, "worker change");
+    await commitIn(
+      env,
+      env.git.dir,
+      { "user.ts": "console.log('user')\n" },
+      "user work\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+    await env.git.git(["rebase", "main"], w.dir);
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(names(r)).toEqual(["debug"]);
+    expect(r.issues[0]!.error).toContain("w.ts");
+    expect(r.issues[0]!.error).not.toContain("user.ts");
+  }, 60_000);
+
+  it("an orchestrator handoff in the main checkout ignores a nested Claude Code worktree", async () => {
+    const env = await setup();
+    await env.git.worktree("feat/w1", path.join(env.git.dir, ".claude", "worktrees", "w1"));
+    const r = await env.checks.handoff(env.repo, env.main.info, env.main.session, input());
+    expect(r.issues).toEqual([]);
+    expect(r.clean).toBe(true);
+  }, 60_000);
+
+  it("re-reads the held tasks after the check commands", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    await commitIn(env, w.dir, { "ok.txt": "fine" }, "add ok");
+    const runs = (env.checks as unknown as { runs: RunService }).runs;
+    const original = runs.runToCompletion.bind(runs);
+    runs.runToCompletion = async (req) => {
+      const run = await original(req);
+      // A verify that was in flight finishes while the checks run and promotes the task.
+      await db.prisma.feature.updateMany({ where: { repoId: env.repo.id, key: "F01" }, data: { state: "passing" } });
+      return run;
+    };
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input());
+    expect(names(r)).not.toContain("claim");
+    expect(r.clean).toBe(true);
+  }, 60_000);
+
   it("does not throw when startCommit no longer exists", async () => {
     const env = await setup();
     await db.prisma.session.update({ where: { id: env.main.session.id }, data: { startCommit: "0".repeat(40) } });

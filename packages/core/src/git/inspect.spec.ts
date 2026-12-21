@@ -206,6 +206,18 @@ describe("diff helpers", () => {
     }
   });
 
+  it("isDirty ignores linked worktrees nested inside the checkout, but not other untracked files", async () => {
+    const f = await repo();
+    const nested = await f.worktree("feat/w1", path.join(f.dir, ".claude", "worktrees", "w1"));
+    expect(await f.git(["status", "--porcelain"])).toContain(".claude/");
+    expect(await isDirty(f.dir)).toBe(false);
+    expect(await isDirty(nested)).toBe(false);
+    const { writeFileSync } = await import("node:fs");
+    // Not settings.local.json: a global excludes file may ignore it on a developer machine.
+    writeFileSync(path.join(f.dir, ".claude", "notes.txt"), "x");
+    expect(await isDirty(f.dir)).toBe(true);
+  });
+
   it("isDirty does not take index.lock-visible changes and flags untracked files", async () => {
     const f = await repo();
     expect(await isDirty(f.dir)).toBe(false);

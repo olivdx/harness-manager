@@ -10,7 +10,17 @@ import {
 } from "../domain/scan.js";
 import { assertMeaningfulVerification } from "../domain/rules.js";
 import type { Repo, Session } from "../generated/prisma/client.js";
-import { addedLines, commitMessages, headOf, isDirty, trackedFiles, type WorktreeInfo } from "../git/inspect.js";
+import { GitCommandError } from "../git/git.js";
+import {
+  addedLines,
+  commitMessages,
+  headOf,
+  isDirty,
+  mergeBase,
+  resolveMain,
+  trackedFiles,
+  type WorktreeInfo,
+} from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
 import { lastLines } from "../runner/exec.js";
 import type { CheckCommand, HandoffInput } from "../schemas/index.js";
@@ -172,6 +182,36 @@ export class ChecksService {
     };
   }
 
+  /**
+   * Lines added since `startCommit` that are also added relative to main's merge-base: a multiset
+   * intersection on (file, text), so lines that only arrived with main's commits drop out.
+   */
+  private async sessionAddedLines(
+    cwd: string,
+    startCommit: string,
+    head: string,
+    mainCommit: string | null,
+  ): Promise<Array<{ file: string; text: string }>> {
+    const sinceStart = await addedLines(cwd, startCommit, head);
+    if (mainCommit === null || sinceStart.length === 0) return sinceStart;
+    let base: string;
+    try {
+      base = await mergeBase(cwd, head, mainCommit);
+    } catch (e) {
+      if (e instanceof GitCommandError) return sinceStart; // unrelated histories: scan everything
+      throw e;
+    }
+    const counts = new Map<string, number>();
+    const keyOf = (l: { file: string; text: string }) => `${l.file}\x00${l.text}`;
+    for (const l of await addedLines(cwd, base, head)) counts.set(keyOf(l), (counts.get(keyOf(l)) ?? 0) + 1);
+    return sinceStart.filter((l) => {
+      const n = counts.get(keyOf(l)) ?? 0;
+      if (n === 0) return false;
+      counts.set(keyOf(l), n - 1);
+      return true;
+    });
+  }
+
   async readiness(
     repo: Repo,
     info: WorktreeInfo,
@@ -253,9 +293,11 @@ export class ChecksService {
     const fresh = (await prisma.repo.findUnique({ where: { id: repo.id } })) ?? repo;
 
     await this.features.refreshGitState(fresh, info, session.id);
-    const held = (await this.features.list(repo.id)).filter(
-      (f) => f.claimWorktree === info.worktreePath && (f.state === "active" || f.state === "blocked" || f.state === "passing"),
-    );
+    const heldTasks = async () =>
+      (await this.features.list(repo.id)).filter(
+        (f) => f.claimWorktree === info.worktreePath && (f.state === "active" || f.state === "blocked" || f.state === "passing"),
+      );
+    let held = await heldTasks();
     const head = await headOf(cwd);
 
     // 1. check commands
@@ -264,6 +306,8 @@ export class ChecksService {
         const issue = await this.runCheck(fresh, info, session, "check", c.name, c.command, c, runIds);
         if (issue) issues.push(issue);
       }
+      // The checks may have queued behind a verify of this worktree that has since promoted the task.
+      held = await heldTasks();
     }
 
     // 2. clean tree
@@ -289,7 +333,11 @@ export class ChecksService {
         }
       } else if (f.state === "active") {
         if (input.pauseNote) {
-          await prisma.feature.update({ where: { id: f.id }, data: { pauseNote: input.pauseNote } });
+          // Guarded: a concurrent promotion or release must not get this worktree's note.
+          await prisma.feature.updateMany({
+            where: { id: f.id, state: "active", claimWorktree: info.worktreePath },
+            data: { pauseNote: input.pauseNote },
+          });
         } else {
           issues.push({
             check: "claim",
@@ -301,10 +349,15 @@ export class ChecksService {
       }
     }
 
+    // Spec §12.4: scan only this session's work. When main was merged into the branch (or the branch was
+    // rebased onto it), startCommit..HEAD also holds main's commits; those are not this worker's.
+    const main = await this.repos.mainBranch(fresh, info);
+    const mainCommit = info.branch === main ? null : await resolveMain(cwd, main);
+
     // 5. debug lines in the added diff
     const patterns = parseDebugPatterns(fresh.debugPatterns);
     try {
-      const hits = findDebugLines(await addedLines(cwd, session.startCommit, head), patterns);
+      const hits = findDebugLines(await this.sessionAddedLines(cwd, session.startCommit, head, mainCommit), patterns);
       if (hits.length > 0) {
         issues.push({
           check: "debug",
@@ -327,7 +380,11 @@ export class ChecksService {
     const traced = findTraceFiles(await trackedFiles(cwd), guard.files);
     if (traced.length > 0) issues.push(this.traceFileIssue(traced));
     try {
-      const hits = findTraceCommits(await commitMessages(cwd, session.startCommit, head), guard.commits);
+      const commits = await commitMessages(cwd, session.startCommit, head, {
+        exclude: mainCommit ? [mainCommit] : [],
+        noMerges: true,
+      });
+      const hits = findTraceCommits(commits, guard.commits);
       if (hits.length > 0) {
         issues.push({
           check: "trace_commits",

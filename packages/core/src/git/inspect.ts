@@ -129,9 +129,50 @@ export function isAncestor(cwd: string, commit: string, ref: string): Promise<bo
   return ok(cwd, ["merge-base", "--is-ancestor", commit, ref]);
 }
 
-/** True when `git status --porcelain` reports anything, including untracked files (intended). Uses no optional locks so the managed repo's index is never touched. */
+/** Normalized paths of every worktree of the repository that `cwd` belongs to. */
+async function worktreePaths(cwd: string): Promise<Set<string>> {
+  const out = await git(cwd, ["worktree", "list", "--porcelain"]);
+  const paths = new Set<string>();
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) paths.add(normalizePath(line.slice("worktree ".length).replace(/\r$/, "")));
+  }
+  return paths;
+}
+
+/**
+ * True when `git status` reports anything, including untracked files (intended), except linked
+ * worktrees of this repo nested inside the checkout (Claude Code puts them under `.claude/worktrees/`).
+ * `-uall` lists such a worktree as its own `?? dir/` entry because it holds a `.git` file, so a
+ * directory with other untracked files still shows those files. Uses no optional locks so the
+ * managed repo's index is never touched.
+ */
 export async function isDirty(cwd: string): Promise<boolean> {
-  return (await git(cwd, ["--no-optional-locks", "status", "--porcelain"])).length > 0;
+  const out = await gitRaw(cwd, ["--no-optional-locks", "status", "--porcelain", "-z", "-uall"]);
+  const entries = out.split("\x00").filter(Boolean);
+  if (entries.length === 0) return false;
+  const nestedDirs: string[] = [];
+  for (const e of entries) {
+    if (!e.startsWith("?? ") || !e.endsWith("/")) return true;
+    nestedDirs.push(e.slice(3));
+  }
+  // Porcelain paths are relative to the top of the worktree.
+  const [top, linked] = await Promise.all([git(cwd, ["rev-parse", "--show-toplevel"]), worktreePaths(cwd)]);
+  return nestedDirs.some((d) => !linked.has(normalizePath(path.join(top, d))));
+}
+
+/** The commit a ref names, or null when the ref does not exist. */
+export async function resolveCommit(cwd: string, ref: string): Promise<string | null> {
+  try {
+    return await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  } catch (e) {
+    if (e instanceof GitCommandError) return null;
+    throw e;
+  }
+}
+
+/** The main branch as a commit: the local branch, else origin's copy; null when neither exists. */
+export async function resolveMain(cwd: string, main: string): Promise<string | null> {
+  return (await resolveCommit(cwd, `refs/heads/${main}`)) ?? (await resolveCommit(cwd, `refs/remotes/origin/${main}`));
 }
 
 export async function addedLines(
@@ -188,12 +229,24 @@ export async function addedLines(
   return result;
 }
 
+/**
+ * Messages of the commits in `from..to`. `exclude` drops commits reachable from those revisions
+ * (e.g. main, so main's commits merged into a branch are not attributed to it); `noMerges` skips merge commits.
+ */
 export async function commitMessages(
   cwd: string,
   from: string,
   to: string,
+  opts: { exclude?: string[]; noMerges?: boolean } = {},
 ): Promise<Array<{ sha: string; message: string }>> {
-  const out = await gitRaw(cwd, ["log", "--format=%H%x00%B%x1e", `${from}..${to}`]);
+  const out = await gitRaw(cwd, [
+    "log",
+    "--format=%H%x00%B%x1e",
+    ...(opts.noMerges ? ["--no-merges"] : []),
+    `${from}..${to}`,
+    ...(opts.exclude ?? []).map((r) => `^${r}`),
+    "--",
+  ]);
   return out
     .split("\x1e")
     .map((r) => r.replace(/^\n+/, ""))

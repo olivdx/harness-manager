@@ -213,7 +213,20 @@ describe("FeatureService claim rules", () => {
     await feat(env, session, "F02");
     await env.features.claim(env.repo, w.info, w.session, "F01");
     await db.prisma.feature.update({ where: { repoId_key: { repoId: env.repo.id, key: "F01" }, }, data: { state: "passing" } });
-    expect(await code(env.features.claim(env.repo, w.info, w.session))).toBe("BRANCH_HAS_UNMERGED_TASK");
+    const e = await err(env.features.claim(env.repo, w.info, w.session));
+    expect(e.code).toBe("BRANCH_HAS_UNMERGED_TASK");
+    expect(e.fix).toContain("git switch -c feat/<key>-<slug> main");
+  });
+
+  it("names the main branch as the base in every new-branch FIX", async () => {
+    const env = await setup({ defaultBranch: "master" });
+    const m = await env.main();
+    await feat(env, m.session, "F01");
+    expect((await err(env.features.claim(env.repo, m.info, m.session))).fix).toContain("git switch -c feat/<key>-<slug> master");
+    const dir = await env.git.worktree("feat/d", "wd");
+    await env.git.git(["checkout", "--detach"], dir);
+    const detached = await inspectWorktree(dir);
+    expect((await err(env.features.claim(env.repo, detached, m.session, "F01"))).fix).toContain("git switch -c feat/F01-<slug> master");
   });
 });
 

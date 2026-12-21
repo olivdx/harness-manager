@@ -80,7 +80,8 @@ export async function createGitRepo(
       await git(["branch", name]);
     },
     async worktree(branch, dirName) {
-      const wt = path.join(root, dirName ?? branch.replace(/[^A-Za-z0-9._-]/g, "-"));
+      // resolve: an absolute dirName (e.g. a worktree nested inside the repo) is used as is.
+      const wt = path.resolve(root, dirName ?? branch.replace(/[^A-Za-z0-9._-]/g, "-"));
       await git(["worktree", "add", "-b", branch, wt]);
       return wt;
     },

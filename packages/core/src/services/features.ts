@@ -184,33 +184,33 @@ export class FeatureService {
           "features via harness_upsert_feature) until it reports ready, then retry the claim.",
       });
     }
+    const main = await this.repos.mainBranch(repo, info);
+    // A new task branch always starts at main, never at the tip of another (unmerged) task.
+    const newBranch = (k: string) => `git switch -c feat/${k}-<slug> ${main}`;
     const branch = info.branch;
     if (branch === null) {
       throw new HarnessError({
         code: "DETACHED_HEAD",
         error: "HEAD is detached; there is no branch to claim a task on.",
         why: "A claim is tied to the branch the work will be merged from.",
-        fix: `Create a branch first: git switch -c feat/${key ?? "<key>"}-<slug>`,
+        fix: `Create a branch first: ${newBranch(key ?? "<key>")}`,
       });
     }
-    const main = await this.repos.mainBranch(repo, info);
     if (branch === main) {
       throw new HarnessError({
         code: "ON_MAIN_BRANCH",
         error: `This worktree is on the main branch (${main}); tasks cannot be claimed here.`,
         why: "Work on the main branch cannot be isolated from other agents.",
-        fix: `Create a task branch in a worktree first: git switch -c feat/${key ?? "<key>"}-<slug>, then claim again.`,
+        fix: `Create a task branch in a worktree first: ${newBranch(key ?? "<key>")}, then claim again.`,
       });
     }
-    const unmerged = await prisma.feature.findFirst({
-      where: { repoId: repo.id, state: "passing", claimBranch: branch },
-    });
+    const unmerged = await this.unmergedOnBranch(repo.id, info, branch, main);
     if (unmerged) {
       throw new HarnessError({
         code: "BRANCH_HAS_UNMERGED_TASK",
         error: `Branch ${branch} still carries ${unmerged.key}, which passed but is not merged.`,
-        why: "Starting another task on the same branch would mix two tasks in one merge.",
-        fix: `Merge ${branch} and call harness_mark_merged for ${unmerged.key}, or switch to a new branch: git switch -c feat/<key>-<slug>`,
+        why: "Starting another task on top of it would mix two tasks in one merge.",
+        fix: `Merge ${unmerged.claimBranch ?? branch} and call harness_mark_merged for ${unmerged.key}, or start a new branch from ${main}: ${newBranch("<key>")}`,
       });
     }
     const held = await prisma.feature.findFirst({
@@ -272,6 +272,26 @@ export class FeatureService {
       why: "Every task is already claimed, blocked, finished, or waiting on unmerged dependencies.",
       fix: "Wait for running tasks to merge, or call harness_list_features to see what is pending.",
     });
+  }
+
+  /**
+   * A passing task whose work this branch carries: claimed on this branch, or its passed commit is in
+   * HEAD without being in main yet (the branch was created from the unmerged task's tip).
+   */
+  private async unmergedOnBranch(repoId: string, info: WorktreeInfo, branch: string, main: string): Promise<Feature | null> {
+    const passing = await this.deps.prisma.feature.findMany({
+      where: { repoId, state: "passing" },
+      include: { passedRun: { select: { commitSha: true } } },
+      orderBy: { key: "asc" },
+    });
+    const sameBranch = passing.find((f) => f.claimBranch === branch);
+    if (sameBranch) return sameBranch;
+    for (const f of passing) {
+      const sha = f.passedRun?.commitSha;
+      if (!sha) continue;
+      if ((await isAncestor(info.worktreePath, sha, "HEAD")) && !(await isAncestor(info.worktreePath, sha, main))) return f;
+    }
+    return null;
   }
 
   /** Conditional claim; resolves to the claimed feature, or null when someone else won it. */

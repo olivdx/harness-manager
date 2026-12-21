@@ -187,6 +187,26 @@ describe("FeatureService.verify", () => {
   }, 120_000);
 });
 
+describe("claims never stack on an unmerged pass", () => {
+  it("refuses a branch that carries a passing task's commit, and accepts one branched from main", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    await env.features.upsert(env.repo, env.main.session, { key: "F02", behavior: "b", verification: VERIFY, state: "not_started" } as never);
+    await env.git.git(["switch", "-c", "feat/b"], w.dir);
+    const onB = await inspectWorktree(w.dir);
+    const e = await err(env.features.claim(env.repo, onB, w.session, "F02"));
+    expect(e.code).toBe("BRANCH_HAS_UNMERGED_TASK");
+    expect(e.error).toContain("F01");
+    expect(e.fix).toContain("git switch -c feat/<key>-<slug> main");
+
+    await env.git.git(["switch", "-c", "feat/c", "main"], w.dir);
+    const onC = await inspectWorktree(w.dir);
+    const got = await env.features.claim(env.repo, onC, w.session, "F02");
+    expect(got.state).toBe("active");
+    expect(got.claimBranch).toBe("feat/c");
+  }, 60_000);
+});
+
 describe("FeatureService.refreshGitState", () => {
   it("marks a task merged once its passed commit is reachable from main", async () => {
     const env = await setup();

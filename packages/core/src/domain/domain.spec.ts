@@ -115,6 +115,10 @@ describe("OPERATING_RULES", () => {
     "harness_get_context", "repoRoot", "harness_claim_task", "harness_verify_feature", "harness_run_checks",
     "harness_handoff", "force", "pauseNote", "harness_save_doc", "harness_init", "AGENTS.md", "Co-authored-by",
   ])("mentions %s", (t) => expect(OPERATING_RULES).toContain(t));
+
+  it("names the base of a new branch", () => {
+    expect(OPERATING_RULES).toContain("git switch -c feat/<key>-<slug> <main>");
+  });
 });
 
 describe("DEFAULT_AGENTS", () => {
