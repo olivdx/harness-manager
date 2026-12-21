@@ -117,6 +117,46 @@ describe("ContextService.getContext", () => {
     expect(managed(await h.context.getContext(info.worktreePath)).done).toBe(true);
   }, 120_000);
 
+  it("does not auto-merge a pass with no changes vs main, warns about it, and lets other claims proceed", async () => {
+    const { git, h, repo } = await setup();
+    const wa = await git.worktree("feat/a", "wa");
+    const ra = await h.repos.require(wa);
+    const sa = (await h.sessions.openOrReuse(repo, ra.info)).session;
+    await h.features.claim(repo, ra.info, sa, "F01");
+    const res = await h.features.verify(repo, ra.info, sa, "F01", 60);
+    expect(res.feature.state).toBe("passing");
+    const run = await db.prisma.verificationRun.findUniqueOrThrow({ where: { id: res.run.id } });
+    expect(run.mergeBase).toBe(run.commitSha);
+
+    const ctx = managed(await h.context.getContext(git.dir));
+    const f1 = await db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: repo.id, key: "F01" } } });
+    expect(f1.state).toBe("passing");
+    expect(ctx.readyToMerge.map((r) => r.key)).toEqual(["F01"]);
+    expect(ctx.warnings).toContain(
+      "F01 passed with no changes vs main: the verification may not test the behaviour. Review it, then harness_mark_merged or harness_reopen_feature.",
+    );
+
+    const wb = await git.worktree("feat/b", "wb");
+    const rb = await h.repos.require(wb);
+    const sb = (await h.sessions.openOrReuse(repo, rb.info)).session;
+    expect((await h.features.claim(repo, rb.info, sb, "F02")).state).toBe("active");
+  }, 120_000);
+
+  it("warns about stale or regressed only for passing tasks, and lists only claimed tasks elsewhere", async () => {
+    const { git, h, repo, session } = await setup();
+    await db.prisma.feature.updateMany({
+      where: { repoId: repo.id, key: "F02" },
+      data: { state: "merged", stale: true, regressed: true },
+    });
+    await h.features.upsert(repo, session, {
+      key: "F04", behavior: "b4", verification: VERIFY, state: "blocked", blockedReason: "waiting for a key",
+    } as never);
+    const ctx = managed(await h.context.getContext(git.dir));
+    expect(ctx.warnings.filter((w) => w.startsWith("F02"))).toEqual([]);
+    expect(ctx.activeElsewhere).toEqual([]);
+    expect(ctx.queue.blocked).toBe(1);
+  }, 60_000);
+
   it("warns about a previous unclean session", async () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");

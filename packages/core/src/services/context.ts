@@ -97,7 +97,7 @@ export class ContextService {
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
         where: { repoId: repo.id, state: "passing" },
-        include: { passedRun: { select: { commitSha: true, diffStat: true } } },
+        include: { passedRun: { select: { commitSha: true, diffStat: true, mergeBase: true } } },
         orderBy: { key: "asc" },
       }),
       this.knowledge.getNotes(repo.id),
@@ -129,9 +129,15 @@ export class ContextService {
         );
       }
     }
-    for (const f of all) {
+    for (const f of passing) {
       if (f.regressed) warnings.push(`${f.key} regressed: its verification fails again. Re-verify it and fix before merging.`);
       if (f.stale) warnings.push(`${f.key} is stale: the branch changed since it last passed. Re-run verification before merging.`);
+      if (f.passedRun?.mergeBase != null && f.passedRun.mergeBase === f.passedRun.commitSha) {
+        warnings.push(
+          `${f.key} passed with no changes vs ${mainBranch}: the verification may not test the behaviour. ` +
+            "Review it, then harness_mark_merged or harness_reopen_feature.",
+        );
+      }
     }
 
     return {
@@ -163,9 +169,12 @@ export class ContextService {
       },
       queue,
       done,
-      activeElsewhere: all
-        .filter((f) => held(f) && f.claimWorktree !== info.worktreePath)
-        .map((f) => ({ key: f.key, worktreePath: f.claimWorktree ?? "", branch: f.claimBranch, state: f.state })),
+      // Unclaimed blocked tasks (created blocked, or whose worktree vanished) are nobody's work in progress.
+      activeElsewhere: all.flatMap((f) =>
+        held(f) && f.claimWorktree !== null && f.claimWorktree !== info.worktreePath
+          ? [{ key: f.key, worktreePath: f.claimWorktree, branch: f.claimBranch, state: f.state }]
+          : [],
+      ),
       nextReady: nextReady.slice(0, 5).map((f) => ({ key: f.key, behavior: f.behavior })),
       readyToMerge: passing.map((f) => ({
         key: f.key,

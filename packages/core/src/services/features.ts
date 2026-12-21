@@ -64,7 +64,7 @@ export class FeatureService {
   }
 
   async upsert(repo: Repo, session: Session, input: FeatureInput): Promise<Feature> {
-    const { prisma, now } = this.deps;
+    const { prisma } = this.deps;
     assertMeaningfulVerification(input.verification);
     const all = await prisma.feature.findMany({ where: { repoId: repo.id } });
     const existing = all.find((f) => f.key === input.key) ?? null;
@@ -99,7 +99,8 @@ export class FeatureService {
           dependsOn: dependsOn as Prisma.InputJsonValue,
           state,
           blockedReason: state === "blocked" ? (input.blockedReason ?? null) : null,
-          verificationEditedAt: now(),
+          // Spec §8: set only when the verification is edited after creation (R3 dashboard flag).
+          verificationEditedAt: null,
         },
       });
       await this.transition(session, input.key, "∅", state, { created: true });
@@ -216,7 +217,7 @@ export class FeatureService {
     const held = await prisma.feature.findFirst({
       where: { repoId: repo.id, claimWorktree: info.worktreePath, state: { in: ["active", "blocked"] } },
     });
-    if (held) throw wipLimit(held, info);
+    if (held) throw wipLimit(held, info, main);
 
     if (key !== undefined) {
       const f = await this.mustGet(repo.id, key);
@@ -417,7 +418,16 @@ export class FeatureService {
     }
     const { count } = await prisma.feature.updateMany({
       where: { id: f.id, state: "passing" },
-      data: { state: "merged", mergedAt: now(), claimWorktree: null, claimBranch: null, claimedAt: null, pauseNote: null },
+      data: {
+        state: "merged",
+        mergedAt: now(),
+        claimWorktree: null,
+        claimBranch: null,
+        claimedAt: null,
+        pauseNote: null,
+        stale: false,
+        regressed: false,
+      },
     });
     if (count === 0) return this.markMerged(repo, session, key);
     await this.transition(session, key, "passing", "merged");
@@ -554,13 +564,17 @@ export class FeatureService {
     }
   }
 
-  /** R12: detect vanished worktrees, merges and stale passes. */
+  /**
+   * R12: detect vanished worktrees, merges and stale passes. The rows are read once and the git checks
+   * take time, so every write is guarded by the snapshot it was decided on (claim or pass identity):
+   * a claim or pass that changed meanwhile is left alone.
+   */
   async refreshGitState(repo: Repo, info: WorktreeInfo, sessionId?: string): Promise<void> {
     const { prisma, now } = this.deps;
     const main = await this.repos.mainBranch(repo, info);
     const features = await prisma.feature.findMany({
       where: { repoId: repo.id, state: { in: ["active", "blocked", "passing"] } },
-      include: { passedRun: { select: { commitSha: true } } },
+      include: { passedRun: { select: { commitSha: true, mergeBase: true } } },
     });
     const note = async (key: string, from: string, to: string) => {
       if (sessionId) await recordEvent(prisma, sessionId, { kind: "state_change", name: `${key}: ${from}→${to}`, ok: true });
@@ -570,19 +584,39 @@ export class FeatureService {
         const wt = f.claimWorktree;
         if (f.state === "active" || f.state === "blocked") {
           if (wt !== null && !existsSync(wt)) {
-            const { count } = await prisma.feature.updateMany({
-              where: { id: f.id, state: f.state },
-              data: { state: "not_started", ...CLEAR_CLAIM },
-            });
-            if (count > 0) await note(f.key, f.state, "not_started");
+            const sameClaim = { id: f.id, state: f.state, claimWorktree: wt, claimedAt: f.claimedAt };
+            if (f.state === "blocked") {
+              // The blocker is the user's signal: keep it blocked (reason and note too), only drop the dead claim.
+              const { count } = await prisma.feature.updateMany({
+                where: sameClaim,
+                data: { claimWorktree: null, claimBranch: null, claimedAt: null },
+              });
+              if (count > 0 && sessionId) {
+                await recordEvent(prisma, sessionId, {
+                  kind: "state_change",
+                  name: `${f.key}: blocked→blocked`,
+                  input: { claimCleared: true, worktree: wt },
+                  ok: true,
+                });
+              }
+            } else {
+              const { count } = await prisma.feature.updateMany({
+                where: sameClaim,
+                data: { state: "not_started", ...CLEAR_CLAIM },
+              });
+              if (count > 0) await note(f.key, f.state, "not_started");
+            }
           }
           continue;
         }
         const sha = f.passedRun?.commitSha;
         if (!sha) continue;
-        if (await isAncestor(info.worktreePath, sha, main)) {
+        const samePass = { id: f.id, state: "passing" as const, passedRunId: f.passedRunId };
+        // A pass whose commit was already on main at pass time changed nothing: the user decides (I10).
+        const zeroChange = f.passedRun?.mergeBase != null && f.passedRun.mergeBase === sha;
+        if (!zeroChange && (await isAncestor(info.worktreePath, sha, main))) {
           const { count } = await prisma.feature.updateMany({
-            where: { id: f.id, state: "passing" },
+            where: samePass,
             data: { state: "merged", mergedAt: now(), ...CLEAR_CLAIM, stale: false, regressed: false },
           });
           if (count > 0) await note(f.key, "passing", "merged");
@@ -591,7 +625,7 @@ export class FeatureService {
         if (wt === null || !existsSync(wt) || (await currentBranch(wt)) !== f.claimBranch) continue;
         const stale = (await headOf(wt)) !== sha;
         if (stale !== f.stale) {
-          await prisma.feature.updateMany({ where: { id: f.id, state: "passing" }, data: { stale } });
+          await prisma.feature.updateMany({ where: samePass, data: { stale } });
         }
       } catch {
         // One feature's git trouble (e.g. a deleted branch) must not abort the refresh.
@@ -600,11 +634,15 @@ export class FeatureService {
   }
 }
 
-function wipLimit(held: Feature, info: WorktreeInfo): HarnessError {
+function wipLimit(held: Feature, info: WorktreeInfo, main: string): HarnessError {
   return new HarnessError({
     code: "WIP_LIMIT",
     error: `This worktree already holds ${held.key} (${held.state}).`,
     why: `WIP=1 per worktree (${info.worktreePath}); a second task cannot be claimed.`,
-    fix: `Finish ${held.key}, or release it with harness_release_task, then claim again.`,
+    fix:
+      held.state === "blocked"
+        ? `this worktree holds blocked task ${held.key}; open a new worktree (and branch from ${main}) for the next task, ` +
+          `or release ${held.key} to not_started once the blocker is resolved`
+        : `Finish ${held.key}, or release it with harness_release_task, then claim again.`,
   });
 }

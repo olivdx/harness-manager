@@ -119,12 +119,15 @@ describe("FeatureService upsert", () => {
     expect(await code(feat(env, session, "F01", { verification: `${V} && node -e "2"` }))).toBe("VERIFICATION_LOCKED");
   });
 
-  it("records an edit of verification and bumps verificationEditedAt", async () => {
+  it("sets verificationEditedAt only when the verification is edited after creation", async () => {
     const env = await setup();
     const { session } = await env.main();
     const a = await feat(env, session, "F01");
+    expect(a.verificationEditedAt).toBeNull();
+    const same = await feat(env, session, "F01", { behavior: "reworded" });
+    expect(same.verificationEditedAt).toBeNull();
     const b = await feat(env, session, "F01", { verification: `${V} && node -e "2"` });
-    expect(b.verificationEditedAt!.getTime()).toBeGreaterThanOrEqual(a.verificationEditedAt!.getTime());
+    expect(b.verificationEditedAt).not.toBeNull();
     expect(b.state).toBe("not_started");
     expect(await eventNames(session.id)).toEqual(["F01: ∅→not_started", "F01: not_started→not_started"]);
   });
@@ -262,7 +265,12 @@ describe("FeatureService release / reopen / merged", () => {
     expect(blocked.state).toBe("blocked");
     expect(blocked.claimWorktree).toBe(a.info.worktreePath);
     expect(blocked.blockedReason).toBe("needs api");
-    expect(await code(env.features.claim(env.repo, a.info, a.session))).toBe("WIP_LIMIT");
+    const wip = await err(env.features.claim(env.repo, a.info, a.session));
+    expect(wip.code).toBe("WIP_LIMIT");
+    expect(wip.fix).toBe(
+      "this worktree holds blocked task F01; open a new worktree (and branch from main) for the next task, " +
+        "or release F01 to not_started once the blocker is resolved",
+    );
     const freed = await env.features.release(env.repo, a.info, a.session, "F01", "not_started", "done waiting");
     expect(freed.state).toBe("not_started");
     expect(freed.claimWorktree).toBeNull();
@@ -300,6 +308,8 @@ describe("FeatureService release / reopen / merged", () => {
     expect(merged.state).toBe("merged");
     expect(merged.mergedAt).not.toBeNull();
     expect(merged.claimWorktree).toBeNull();
+    expect(merged.stale).toBe(false);
+    expect(merged.regressed).toBe(false);
     const rel = await err(env.features.release(env.repo, a.info, a.session, "F01", "not_started", "x"));
     expect(rel.code).toBe("INVALID_STATE");
     expect(rel.fix).toContain("harness_reopen_feature");

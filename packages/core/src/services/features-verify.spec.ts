@@ -250,6 +250,66 @@ describe("FeatureService.refreshGitState", () => {
     expect(events.map((e) => e.name)).toContain("F01: active→not_started");
   }, 60_000);
 
+  it("keeps a blocked task blocked when its worktree vanishes, clearing only the claim", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await env.features.release(env.repo, w.info, w.session, "F01", "blocked", "needs api key");
+    await db.prisma.feature.updateMany({ where: { repoId: env.repo.id, key: "F01" }, data: { pauseNote: "half done" } });
+    await env.git.git(["worktree", "remove", "--force", w.dir]);
+    await env.features.refreshGitState(env.repo, env.main.info, env.main.session.id);
+    const f = await get(env, "F01");
+    expect(f.state).toBe("blocked");
+    expect(f.claimWorktree).toBeNull();
+    expect(f.claimBranch).toBeNull();
+    expect(f.claimedAt).toBeNull();
+    expect(f.blockedReason).toBe("needs api key");
+    expect(f.pauseNote).toBe("half done");
+    expect((await env.features.list(env.repo.id, { ready: true })).map((x) => x.key)).toEqual([]);
+    const other = await env.wt("feat/b", "wb");
+    const freed = await env.features.release(env.repo, other.info, other.session, "F01", "not_started", "key arrived");
+    expect(freed.state).toBe("not_started");
+  }, 60_000);
+
+  it("does not clear a claim made after its snapshot when the old worktree vanished", async () => {
+    const env = await setup();
+    const a = await claimed(env, "F01", "feat/a", "wa");
+    const b = await env.wt("feat/b", "wb");
+    await env.git.git(["worktree", "remove", "--force", a.dir]);
+    const f = await get(env, "F01");
+    // Between the refresh's read and its write, the task is released and claimed again by worktree b.
+    const svc = hookedFeatures(() =>
+      db.prisma.feature.update({
+        where: { id: f.id },
+        data: { claimWorktree: b.info.worktreePath, claimBranch: "feat/b", claimedAt: new Date(Date.now() + 1000) },
+      }),
+    );
+    await svc.refreshGitState(env.repo, env.main.info);
+    const after = await get(env, "F01");
+    expect(after.state).toBe("active");
+    expect(after.claimWorktree).toBe(b.info.worktreePath);
+  }, 60_000);
+
+  it("does not mark merged, or flip stale on, a task that passed again after its snapshot", async () => {
+    const env = await setup();
+    const { w } = await passing(env);
+    await env.git.git(["merge", "--no-ff", "-m", "merge feat/a", "feat/a"]);
+    const f = await get(env, "F01");
+    const newer = await mkRun(env, f.id, { cwd: w.info.worktreePath, commitSha: "b".repeat(40) });
+    const svc = hookedFeatures(() => db.prisma.feature.update({ where: { id: f.id }, data: { passedRunId: newer.id } }));
+    await svc.refreshGitState(env.repo, env.main.info);
+    expect((await get(env, "F01")).state).toBe("passing");
+
+    // Stale: the snapshot's pass is at the old HEAD; a newer pass at the new HEAD lands meanwhile.
+    const env2 = await setup();
+    const p2 = await passing(env2);
+    await commitIn(env2, p2.w.dir, { "more.txt": "m" }, "more");
+    const f2 = await get(env2, "F01");
+    const atHead = await mkRun(env2, f2.id, { cwd: p2.w.info.worktreePath, commitSha: await env2.git.git(["rev-parse", "HEAD"], p2.w.dir) });
+    const svc2 = hookedFeatures(() => db.prisma.feature.update({ where: { id: f2.id }, data: { passedRunId: atHead.id } }));
+    await svc2.refreshGitState(env2.repo, env2.main.info);
+    expect((await get(env2, "F01")).stale).toBe(false);
+  }, 120_000);
+
   it("skips a feature whose branch was deleted without aborting the refresh", async () => {
     const env = await setup();
     const { w } = await passing(env);
@@ -265,6 +325,40 @@ describe("FeatureService.refreshGitState", () => {
     expect(w.dir).toBeTruthy();
   }, 60_000);
 });
+
+/**
+ * A FeatureService whose first `feature.findMany` runs `afterRead` before returning, so the caller
+ * acts on a snapshot that another process has already changed.
+ */
+function hookedFeatures(afterRead: () => Promise<unknown>): FeatureService {
+  let fired = false;
+  const real = db.prisma;
+  const featureDelegate = new Proxy(real.feature, {
+    get(target, prop) {
+      if (prop === "findMany") {
+        return async (...args: Parameters<typeof target.findMany>) => {
+          const rows = await target.findMany(...args);
+          if (!fired) {
+            fired = true;
+            await afterRead();
+          }
+          return rows;
+        };
+      }
+      const v = Reflect.get(target, prop) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const prisma = new Proxy(real, {
+    get(target, prop) {
+      if (prop === "feature") return featureDelegate;
+      const v = Reflect.get(target, prop) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const d: HarnessDeps = { prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  return new FeatureService(d, new RunService(d), new RepoService(d));
+}
 
 async function mkRun(env: Env, featureId: string, over: Partial<Prisma.VerificationRunUncheckedCreateInput>): Promise<VerificationRun> {
   return db.prisma.verificationRun.create({
