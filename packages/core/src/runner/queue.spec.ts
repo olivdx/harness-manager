@@ -16,10 +16,18 @@ afterAll(async () => {
 });
 
 const held: Slot[] = [];
+const pending = new Set<Promise<Slot>>();
 async function take(req: Partial<SlotRequest> & { worktreePath: string }, url = db.url): Promise<Slot> {
-  const slot = await acquireSlot(url, { repoId: "r1", exclusive: false, maxParallel: 1, pollMs: POLL, ...req });
-  held.push(slot);
-  return slot;
+  const p = acquireSlot(url, { repoId: "r1", exclusive: false, maxParallel: 1, pollMs: POLL, ...req }).then((slot) => {
+    held.push(slot);
+    return slot;
+  });
+  pending.add(p);
+  p.then(
+    () => pending.delete(p),
+    () => pending.delete(p),
+  );
+  return p;
 }
 
 /** True if the promise settles within WAIT ms. */
@@ -29,7 +37,11 @@ async function settlesSoon<T>(p: Promise<T>): Promise<boolean> {
 }
 
 async function releaseAll(): Promise<void> {
-  await Promise.all(held.splice(0).map((s) => s.release()));
+  // Release resolved slots; this lets still-pending acquires resolve, which are then released too.
+  while (held.length > 0 || pending.size > 0) {
+    await Promise.all(held.splice(0).map((s) => s.release()));
+    await Promise.race([...pending, new Promise((r) => setTimeout(r, POLL))].map((p) => Promise.resolve(p).catch(() => undefined)));
+  }
 }
 
 describe("acquireSlot", () => {
@@ -80,6 +92,23 @@ describe("acquireSlot", () => {
       expect(await settlesSoon(another)).toBe(false);
       await exclSlot.release();
       expect(await settlesSoon(another)).toBe(true);
+    } finally {
+      await releaseAll();
+    }
+  });
+
+  it("a waiting exclusive request is not starved by new shared requests", async () => {
+    try {
+      const a = await take({ worktreePath: "/wt/w1", maxParallel: 3 });
+      const e = take({ worktreePath: "/wt/w2", maxParallel: 3, exclusive: true });
+      await new Promise((r) => setTimeout(r, POLL * 4));
+      const b = take({ worktreePath: "/wt/w3", maxParallel: 3 });
+      expect(await settlesSoon(b)).toBe(false);
+      await a.release();
+      const eSlot = await e;
+      expect(await settlesSoon(b)).toBe(false);
+      await eSlot.release();
+      await b;
     } finally {
       await releaseAll();
     }

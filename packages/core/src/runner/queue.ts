@@ -51,35 +51,49 @@ export async function acquireSlot(connectionString: string, req: SlotRequest): P
 
   const wtKey = `hm:${ns}:wt:${req.worktreePath}`;
   const repoKey = `hm:${ns}:repo:${req.repoId}`;
+  const intentKey = `hm:${ns}:intent:${req.repoId}`;
   const slotKey = `hm:${ns}:slot`;
+
+  // Writer intent: a waiting exclusive request holds it across polls so new shared requests
+  // back off and the repo can drain. Every lock stays a try-lock, so there is no deadlock.
+  let holdsIntent = false;
 
   try {
     for (;;) {
       if (clientError) throw clientError;
       const taken: Array<{ sql: string; params: unknown[] }> = [];
-      {
-        if (await tryLock("SELECT pg_try_advisory_lock(hashtext($1)) AS ok", [wtKey])) {
-          taken.push({ sql: "SELECT pg_advisory_unlock(hashtext($1))", params: [wtKey] });
-          const repoLock = req.exclusive
-            ? ["SELECT pg_try_advisory_lock(hashtext($1)) AS ok", "SELECT pg_advisory_unlock(hashtext($1))"]
-            : ["SELECT pg_try_advisory_lock_shared(hashtext($1)) AS ok", "SELECT pg_advisory_unlock_shared(hashtext($1))"];
-          if (await tryLock(repoLock[0]!, [repoKey])) {
-            taken.push({ sql: repoLock[1]!, params: [repoKey] });
-            for (let i = 0; i < maxParallel; i++) {
-              if (await tryLock("SELECT pg_try_advisory_lock(hashtext($1), $2::int) AS ok", [slotKey, i])) {
-                const pidRes = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
-                const backendPid = Number(pidRes.rows[0]!.pid);
-                let released = false;
-                return {
-                  backendPid,
-                  async release() {
-                    if (released) return;
-                    released = true;
-                    await closeQuietly();
-                  },
-                };
-              }
-            }
+      attempt: {
+        if (req.exclusive) {
+          if (!holdsIntent) {
+            if (!(await tryLock("SELECT pg_try_advisory_lock(hashtext($1)) AS ok", [intentKey]))) break attempt;
+            holdsIntent = true;
+          }
+        } else if (await tryLock("SELECT pg_try_advisory_lock_shared(hashtext($1)) AS ok", [intentKey])) {
+          await client.query("SELECT pg_advisory_unlock_shared(hashtext($1))", [intentKey]);
+        } else {
+          break attempt;
+        }
+        if (!(await tryLock("SELECT pg_try_advisory_lock(hashtext($1)) AS ok", [wtKey]))) break attempt;
+        taken.push({ sql: "SELECT pg_advisory_unlock(hashtext($1))", params: [wtKey] });
+        const repoLock = req.exclusive
+          ? ["SELECT pg_try_advisory_lock(hashtext($1)) AS ok", "SELECT pg_advisory_unlock(hashtext($1))"]
+          : ["SELECT pg_try_advisory_lock_shared(hashtext($1)) AS ok", "SELECT pg_advisory_unlock_shared(hashtext($1))"];
+        if (!(await tryLock(repoLock[0]!, [repoKey]))) break attempt;
+        taken.push({ sql: repoLock[1]!, params: [repoKey] });
+        for (let i = 0; i < maxParallel; i++) {
+          if (await tryLock("SELECT pg_try_advisory_lock(hashtext($1), $2::int) AS ok", [slotKey, i])) {
+            if (holdsIntent) await client.query("SELECT pg_advisory_unlock(hashtext($1))", [intentKey]);
+            const pidRes = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+            const backendPid = Number(pidRes.rows[0]!.pid);
+            let released = false;
+            return {
+              backendPid,
+              async release() {
+                if (released) return;
+                released = true;
+                await closeQuietly();
+              },
+            };
           }
         }
       }
