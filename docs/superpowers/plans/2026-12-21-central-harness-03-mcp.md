@@ -73,9 +73,9 @@ Delete: `tracing.ts`, `tracing.spec.ts`, `tracing-integration.spec.ts`, `http.ts
 - Produces:
   - `interface ToolContext { harness: Harness; resolveRepoRoot(arg: string | undefined): Promise<string>; reportProgress(message: string): Promise<void> /* no-op when the request has no progressToken */ }`
   - `interface ToolOutcome { data: unknown; sessionId?: string }`
-  - `interface ToolDef { name: string; description: string; input: z.ZodRawShape; handler(args: any, ctx: ToolContext): Promise<ToolOutcome> }`
+  - `interface ToolDef { name: string; description: string; input: z.ZodRawShape; refine?: z.ZodTypeAny /* refined schema re-checked after the strict parse, e.g. FeatureInputSchema */; handler(args: any, ctx: ToolContext): Promise<ToolOutcome> }`
   - `type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }`
-  - `invokeTool(defs: ToolDef[], name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolResult>` — `z.object(def.input).strict().safeParse` (failure → `VALIDATION` text listing fields); handler wrapped in `withDbErrors` (so a lost database always becomes `DB_UNAVAILABLE`), with `ctx.reportProgress("still working")` every 10 s until it settles (spec §11.1); `HarnessError` → `toAgentText()`; other errors → `ERROR: internal error / WHY: <message> / FIX: retry; if it persists check the harness MCP log in the client output`; when `outcome.sessionId` exists → `recordEvent(kind "tool_call", name, input = args, output = { ok }, ok, durationMs)`.
+  - `invokeTool(defs: ToolDef[], name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolResult>` — `z.object(def.input).strict().safeParse`, then — when `def.refine` is set — `def.refine.safeParse` of the same args without `repoRoot` (either failure → `VALIDATION` text listing fields; refined schemas such as `FeatureInputSchema` / `HandoffInputSchema` are `ZodEffects` and have no `.shape`, so tools register their plain `…Object.shape` and pass the refined schema as `refine`); handler wrapped in `withDbErrors` (so a lost database always becomes `DB_UNAVAILABLE`), with `ctx.reportProgress("still working")` every 10 s until it settles (spec §11.1); `HarnessError` → `toAgentText()`; other errors → `ERROR: internal error / WHY: <message> / FIX: retry; if it persists check the harness MCP log in the client output`; when `outcome.sessionId` exists → `recordEvent(kind "tool_call", name, input = args, output = { ok }, ok, durationMs)`.
   - `createRootResolver(server: McpServer): (arg: string | undefined) => Promise<string>` — explicit `arg` wins; else, if the client advertises `roots`, `listRoots()` (cached, invalidated on `roots/list_changed`); exactly one `file://` root → its path; otherwise `VALIDATION` "repoRoot is required (absolute path of your worktree)".
   - `repoTools: ToolDef[]` with inputs (every shape also has `repoRoot: z.string().optional()`):
 
@@ -86,7 +86,7 @@ Delete: `tracing.ts`, `tracing.spec.ts`, `tracing-integration.spec.ts`, `http.ts
 | `harness_update_config` | `RepoConfigPatchSchema.shape` | `repos.require` → `sessions.requireOpen` → `repos.updateConfig` |
 | `harness_get_context` | — | `context.getContext`; `sessionId` = returned session id |
 | `harness_check_readiness` | — | `require` → `requireOpen` → `checks.readiness` |
-| `harness_handoff` | `HandoffInputSchema.shape` | `require` → `requireOpen` → `checks.handoff` |
+| `harness_handoff` | `HandoffInputObject.shape` (+ `refine: HandoffInputSchema`) | `require` → `requireOpen` → `checks.handoff` |
 
   - Descriptions: `harness_get_context` says "Call first in every session when working in a git repo. Pass your worktree's absolute path as repoRoot."; each write tool names its preconditions.
   - `ALL_TOOLS` in `tools/index.ts` concatenates the three tool groups (this task adds `repoTools`).
@@ -106,7 +106,7 @@ Delete: `tracing.ts`, `tracing.spec.ts`, `tracing-integration.spec.ts`, `http.ts
 | Tool | Input (beyond `repoRoot`) | Handler / result |
 | --- | --- | --- |
 | `harness_list_features` | `state?: FeatureState`, `ready?: boolean` | `features.list` |
-| `harness_upsert_feature` | `FeatureInputSchema.shape` | `features.upsert` |
+| `harness_upsert_feature` | `FeatureInputObject.shape` (+ `refine: FeatureInputSchema`) | `features.upsert` |
 | `harness_claim_task` | `key?: FeatureKey` | `features.claim` |
 | `harness_release_task` | `key`, `to: "not_started" \| "blocked"`, `reason: string(min 1)` | `features.release` |
 | `harness_reopen_feature` | `key`, `reason: string(min 1)` | `features.reopen` |
