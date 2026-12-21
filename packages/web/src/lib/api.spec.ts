@@ -31,9 +31,18 @@ afterEach(() => {
 });
 
 describe("api client", () => {
-  it("defaults API_BASE to http://127.0.0.1:4000", async () => {
+  it("defaults the base to http://127.0.0.1:4000", async () => {
     const api = await loadApi();
-    expect(api.API_BASE).toBe("http://127.0.0.1:4000");
+    expect(api.apiBase()).toBe("http://127.0.0.1:4000");
+  });
+
+  it("reads HARNESS_API_BASE at request time, not import time", async () => {
+    const api = await loadApi("http://first.test");
+    const fetchMock = vi.fn(async () => json([]));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("HARNESS_API_BASE", "http://second.test");
+    await api.listRepos();
+    expect(fetchMock).toHaveBeenCalledWith("http://second.test/repos", { cache: "no-store" });
   });
 
   it("get against a closed port throws ApiUnreachableError carrying the URL", async () => {

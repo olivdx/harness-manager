@@ -4,7 +4,10 @@
 // Rule for pages and layouts: anything that calls these fetchers must be rendered per request,
 // so declare `export const dynamic = "force-dynamic"` in that page or layout.
 
-export const API_BASE = process.env.HARNESS_API_BASE ?? "http://127.0.0.1:4000";
+/** Read per call (never inlined at build time) so the container's runtime HARNESS_API_BASE applies. */
+export function apiBase(): string {
+  return process.env.HARNESS_API_BASE ?? "http://127.0.0.1:4000";
+}
 
 /** ISO-8601 timestamp, as the API serialises a Date. */
 export type IsoDate = string;
@@ -273,7 +276,7 @@ async function errorMessage(res: Response): Promise<string> {
 }
 
 export async function get<T>(path: string): Promise<T> {
-  const url = `${API_BASE}${path}`;
+  const url = `${apiBase()}${path}`;
   let res: Response;
   try {
     res = await fetch(url, { cache: "no-store" });

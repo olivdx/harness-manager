@@ -25,7 +25,8 @@ services:
   harness-migrate:
     image: harness-manager:local
     build: .
-    command: ["pnpm", "exec", "prisma", "migrate", "deploy"]
+    # Binaries are called directly: the runtime never needs to download pnpm.
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
     environment:
       HARNESS_DATABASE_URL: *db-url
     depends_on:
@@ -51,7 +52,8 @@ services:
   harness-web:
     image: harness-manager:local
     build: .
-    command: ["pnpm", "--filter", "@harness/web", "exec", "next", "start", "-p", "3000", "-H", "0.0.0.0"]
+    working_dir: /app/packages/web
+    command: ["node_modules/.bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]
     restart: unless-stopped
     environment:
       HARNESS_API_BASE: http://harness-api:4000

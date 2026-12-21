@@ -20,8 +20,8 @@ RUN pnpm exec prisma generate
 RUN pnpm --filter @harness/web build
 
 # --- runtime ---
+# pnpm is not needed here: compose runs node_modules/.bin/prisma, next and node directly.
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
-RUN corepack enable
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
