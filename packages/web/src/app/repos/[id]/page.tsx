@@ -1,28 +1,17 @@
 import { notFound } from "next/navigation";
 import { Bot, ListChecks, Settings } from "lucide-react";
-import { ApiError, ApiUnreachableError, features, live, repo, runStats } from "@/lib/api";
+import { features, live, repo, runStats } from "@/lib/api";
+import { isApiProblem, load } from "@/lib/load";
+import { firstParam, type SearchParams } from "@/lib/params";
+import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Button } from "@/components/ui/Button";
-import { ApiUnreachable } from "@/components/ui/ApiUnreachable";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { StatCard } from "@/components/ui/StatCard";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { RunsChart } from "@/components/charts/RunsChart";
 import { TasksTable } from "@/components/tasks/TasksTable";
 
 export const dynamic = "force-dynamic";
-
-type SearchParams = Record<string, string | string[] | undefined>;
-
-const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-
-async function load(id: string, days: 14 | 30) {
-  try {
-    return await Promise.all([repo(id), features(id), runStats(id, days), live(id)]);
-  } catch (e) {
-    if (e instanceof ApiUnreachableError) return e;
-    if (e instanceof ApiError && e.status === 404) notFound();
-    throw e;
-  }
-}
 
 /** A repo's overview: title and status, two stat cards, the verification-runs chart and the tasks table. */
 export default async function RepoPage({
@@ -33,12 +22,12 @@ export default async function RepoPage({
   searchParams: Promise<SearchParams>;
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const q = first(sp.q) ?? "";
-  const filter = first(sp.filter) === "merge" ? "merge" : "all";
-  const days = first(sp.days) === "30" ? 30 : 14;
+  const q = firstParam(sp.q) ?? "";
+  const filter = firstParam(sp.filter) === "merge" ? "merge" : "all";
+  const days = firstParam(sp.days) === "30" ? 30 : 14;
 
-  const loaded = await load(id, days);
-  if (loaded instanceof ApiUnreachableError) return <ApiUnreachable url={loaded.url} />;
+  const loaded = await load(Promise.all([repo(id), features(id), runStats(id, days), live(id)]));
+  if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
   const [detail, rows, stats, liveData] = loaded;
   if (!detail) notFound();
 
@@ -50,19 +39,16 @@ export default async function RepoPage({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-xl font-semibold tracking-tight text-fg">{detail.name}</h1>
-            <StatusPill kind="repo" value={detail.status} />
-          </div>
-          {detail.description ? <p className="text-sm text-muted">{detail.description}</p> : null}
-        </div>
+      <PageHeader
+        title={detail.name}
+        badge={<StatusPill kind="repo" value={detail.status} />}
+        description={detail.description}
+      >
         <Button variant="ghost" href={`/repos/${encodeURIComponent(id)}/config`}>
           <Settings aria-hidden />
           Config
         </Button>
-      </header>
+      </PageHeader>
 
       <div className="grid gap-4 md:grid-cols-2">
         <StatCard

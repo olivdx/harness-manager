@@ -122,6 +122,11 @@ export interface RepoNotes {
 // The rows below are Prisma models sent as-is. JSON columns are typed `unknown`: the API
 // passes them through unvalidated, so narrow them before use.
 
+/** A JSON column that core writes as a string[] (agent tools, doc feature keys); anything else → []. */
+export function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
 export interface Decision {
   id: string;
   repoId: string;

@@ -103,3 +103,13 @@ describe("api client", () => {
     expect(fetchMock).toHaveBeenCalledWith(`http://api.test${path}`, { cache: "no-store" });
   });
 });
+
+describe("stringList", () => {
+  it("keeps the strings of an array and ignores anything else", async () => {
+    const { stringList } = await loadApi();
+    expect(stringList(["Read", "Bash"])).toEqual(["Read", "Bash"]);
+    expect(stringList(["F01", 2, null, "F02"])).toEqual(["F01", "F02"]);
+    expect(stringList(null)).toEqual([]);
+    expect(stringList({ 0: "x" })).toEqual([]);
+  });
+});

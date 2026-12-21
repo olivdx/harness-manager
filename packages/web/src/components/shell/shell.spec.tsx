@@ -5,6 +5,7 @@ import { SidebarNav } from "./SidebarNav";
 import { SearchBox } from "./SearchBox";
 import { AutoRefresh } from "./AutoRefresh";
 import { RepoSwitcher } from "./RepoSwitcher";
+import { Breadcrumb } from "./Breadcrumb";
 
 vi.mock("next/navigation", () => ({
   usePathname: vi.fn(),
@@ -140,6 +141,35 @@ describe("SearchBox", () => {
     expect(box).not.toHaveFocus();
     fireEvent.keyDown(window, { key: "k", ...mods });
     expect(box).toHaveFocus();
+  });
+});
+
+describe("Breadcrumb", () => {
+  const repoBase = [{ label: "Repos", href: "/" }, { label: "alpha", href: "/repos/r1" }];
+
+  it("appends the page's crumbs to the layout's and marks the last as current", () => {
+    at("/repos/r1/docs/getting-started");
+    render(<Breadcrumb base={repoBase} />);
+    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(screen.getByRole("link", { name: "alpha" })).toHaveAttribute("href", "/repos/r1");
+    expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("href", "/repos/r1/docs");
+    const current = screen.getByText("getting-started");
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(current).toHaveAttribute("title", "getting-started");
+    expect(nav).toHaveTextContent("Repos•alpha•Docs•getting-started");
+  });
+
+  it("on the repo overview ends at the repo name", () => {
+    at("/repos/r1");
+    render(<Breadcrumb base={repoBase} />);
+    expect(screen.queryByRole("link", { name: "alpha" })).toBeNull();
+    expect(screen.getByText("alpha")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("names a global page from its path", () => {
+    at("/live");
+    render(<Breadcrumb base={[]} />);
+    expect(screen.getByText("Live")).toHaveAttribute("aria-current", "page");
   });
 });
 
