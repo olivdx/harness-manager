@@ -2,7 +2,11 @@
 # The MCP server runs on the host (stdio) and connects to postgres on 127.0.0.1:5434.
 #
 #   docker compose up -d --build
-x-harness-db-url: &db-url postgresql://harness:harness@harness-postgres:5432/harness
+#
+# Credentials come from .env (HARNESS_PG_USER / HARNESS_PG_PASSWORD / HARNESS_PG_DB, default
+# harness). Postgres reads them only when it initialises an empty volume: set them before the
+# first `up`. (A password with URL-reserved characters must be percent-encoded for this URL.)
+x-harness-db-url: &db-url postgresql://${HARNESS_PG_USER:-harness}:${HARNESS_PG_PASSWORD:-harness}@harness-postgres:5432/${HARNESS_PG_DB:-harness}
 
 services:
   harness-postgres:
@@ -64,3 +68,6 @@ services:
 
 volumes:
   harness_pg_data:
+    # Pinned to the name the volume already has, so a checkout in another folder (another compose
+    # project name) reuses this data instead of starting an empty database.
+    name: harness-manager_harness_pg_data

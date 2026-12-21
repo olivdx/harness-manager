@@ -17,7 +17,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 FROM deps AS build
 COPY . .
 RUN pnpm exec prisma generate
-RUN pnpm --filter @harness/web build
+# The build cache is only for rebuilds: keep it out of the runtime copy.
+RUN pnpm --filter @harness/web build && rm -rf packages/web/.next/cache
 
 # --- runtime ---
 # pnpm is not needed here: compose runs node_modules/.bin/prisma, next and node directly.
