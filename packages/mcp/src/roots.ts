@@ -36,8 +36,11 @@ export function createRootResolver(server: McpServer): (arg: string | undefined)
       }
       return arg;
     }
-    if (!server.server.getClientCapabilities()?.roots) throw NEED_ROOT();
-    let uris = cache;
+    const rootsCap = server.server.getClientCapabilities()?.roots;
+    if (!rootsCap) throw NEED_ROOT();
+    // Without listChanged the client never tells us its roots moved, so a cache could go stale: ask every time.
+    const cacheable = rootsCap.listChanged === true;
+    let uris = cacheable ? cache : undefined;
     if (uris === undefined) {
       const started = generation;
       try {
@@ -46,7 +49,7 @@ export function createRootResolver(server: McpServer): (arg: string | undefined)
       } catch (e) {
         throw NEED_ROOT(e instanceof Error ? e.message : String(e));
       }
-      if (generation === started) cache = uris;
+      if (cacheable && generation === started) cache = uris;
     }
     if (uris.length !== 1) throw NEED_ROOT();
     return normalizePath(fileURLToPath(uris[0]!));
