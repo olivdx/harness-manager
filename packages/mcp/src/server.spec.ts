@@ -51,11 +51,12 @@ describe("createMcpServer", () => {
 
   it("harness-dispatch renders maxWorkers, the worker prompt and ready listing; never merges", async () => {
     const t = await promptText("harness-dispatch", { maxWorkers: "5" });
-    expect(t).toContain("5");
+    expect(t).toContain("up to 5 workers");
     expect(t).toContain("harness-worker");
     expect(t).toContain("harness_list_features");
     expect(t).toMatch(/never merge/i);
-    expect(await promptText("harness-dispatch")).toContain("3");
+    expect(await promptText("harness-dispatch")).toContain("up to 3 workers");
+    expect(await promptText("harness-dispatch", { maxWorkers: "abc" })).toContain("up to 3 workers");
   });
 
   it("harness-worker names the worker loop tools", async () => {

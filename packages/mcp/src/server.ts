@@ -13,6 +13,9 @@ import { invokeTool } from "./tools/run-tool.js";
  * The SDK validates tool args with the registered schema before the handler runs and answers its own
  * "Input validation error" text. Keep the full object schema for tools/list, but let every argument
  * through so invokeTool's strict parse owns validation and its VALIDATION error text.
+ * Relies on @modelcontextprotocol/sdk 1.32.3 internals; re-check them on upgrade: zod-compat `safeParseAsync`
+ * (used by McpServer.validateToolInput) calls the schema instance's own `safeParseAsync` for zod 3, and
+ * `normalizeObjectSchema` returns the same v3 instance (it has `.shape`) for validation and tools/list.
  * (A ZodCatch/ZodEffects wrapper would hide `.shape`, and the SDK would then advertise an empty schema.)
  */
 function passThroughSchema(shape: ToolDef["input"]): z.ZodObject<ToolDef["input"]> {

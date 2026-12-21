@@ -10,7 +10,7 @@ const baseCtx = (over: Partial<ToolContext> = {}): ToolContext => ({
   reportProgress: async () => {},
   ...over,
 });
-const def = (handler: ToolDef["handler"]): ToolDef[] => [{ name: "t", description: "d", input: { x: z.string().optional() }, handler }];
+const def = (handler: ToolDef["handler"], name = "t"): ToolDef[] => [{ name, description: "d", input: { x: z.string().optional() }, handler }];
 
 afterEach(() => {
   vi.useRealTimers();
@@ -20,10 +20,10 @@ afterEach(() => {
 describe("invokeTool hardening", () => {
   it("logs the tool name and stack of an internal error to stderr", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const r = await invokeTool(def(async () => { throw new Error("kaboom"); }), "t", {}, baseCtx());
+    const r = await invokeTool(def(async () => { throw new Error("kaboom"); }, "boom_tool"), "boom_tool", {}, baseCtx());
     expect(r.isError).toBe(true);
     const logged = spy.mock.calls.flat().join(" ");
-    expect(logged).toContain("t");
+    expect(logged).toContain("boom_tool");
     expect(logged).toContain("kaboom");
     expect(logged).toContain("at ");
   });

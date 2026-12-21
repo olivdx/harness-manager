@@ -25,10 +25,11 @@ export const PROMPTS: PromptDef[] = [
 1. Confirm with the user first that they want this repo registered. Do nothing until they agree.
 2. Call \`harness_get_context\` to check the repo is not registered yet.
 3. Call \`harness_init\` with a name, the setup command (if any) and the check commands (build, lint, test) that already work in this repo.
-4. Create at least 3 features with \`harness_upsert_feature\`. Each needs a behavior description, a real verification command that can fail, and \`dependsOn\` listing the features it needs merged first.
-5. Commit a baseline so the main branch is clean.
-6. Call \`harness_check_readiness\` and fix what it reports until the repo is ready.
-7. Write no feature code in this session.`,
+4. Call \`harness_get_context\` again: now that the repo is registered it opens the session that the next steps need.
+5. Create at least 3 features with \`harness_upsert_feature\`. Each needs a behavior description, a real verification command that can fail, and \`dependsOn\` listing the features it needs merged first.
+6. Commit a baseline so the main branch is clean.
+7. Call \`harness_check_readiness\` and fix what it reports until the repo is ready.
+8. Write no feature code in this session.`,
   },
   {
     name: "harness-start",
@@ -39,7 +40,7 @@ export const PROMPTS: PromptDef[] = [
 1. Call \`harness_get_context\` with \`repoRoot\` set to this worktree's absolute path.
 2. If this worktree already holds a claim, continue it: read \`pauseNote\` for where the last session stopped.
 3. Otherwise call \`harness_claim_task\` to take the next ready task.
-4. After the user merges anything, call \`harness_run_checks\` on the main checkout to confirm main is still green.
+4. After the user merges anything, call \`harness_get_context\` with \`repoRoot\` set to the main checkout's absolute path (this opens its session), then call \`harness_run_checks\` with that same \`repoRoot\` to confirm main is still green.
 5. Do not merge anything yourself.`,
   },
   {
