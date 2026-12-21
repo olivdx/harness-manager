@@ -343,6 +343,19 @@ describe("ChecksService.handoff", () => {
     expect(r.clean).toBe(true);
   }, 60_000);
 
+  it("does not write the pauseNote onto a task that is no longer active in this worktree", async () => {
+    const env = await setup();
+    const w = await claimed(env);
+    const stale = await env.features.list(env.repo.id);
+    // The task was promoted after the handoff read it: the snapshot still says active.
+    await db.prisma.feature.updateMany({ where: { repoId: env.repo.id, key: "F01" }, data: { state: "passing" } });
+    env.features.list = async () => stale;
+    await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "late note" }));
+    const f = await db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: env.repo.id, key: "F01" } } });
+    expect(f.state).toBe("passing");
+    expect(f.pauseNote).toBeNull();
+  }, 60_000);
+
   it("does not throw when startCommit no longer exists", async () => {
     const env = await setup();
     await db.prisma.session.update({ where: { id: env.main.session.id }, data: { startCommit: "0".repeat(40) } });
