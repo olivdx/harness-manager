@@ -1,32 +1,31 @@
-import { describe, it, expect } from "vitest";
-import {
-  AgentSchema, FeatureSchema, ProgressSchema, DecisionSchema, ConfigSchema,
-} from "./index";
+import { describe, expect, it } from "vitest";
+import { FeatureInputSchema, HandoffInputSchema, RepoConfigInputSchema, DocInputSchema } from "./index.js";
 
-describe("schemas", () => {
-  it("accepts a valid agent", () => {
-    const a = { id: "planner", role: "Planner", model: "opus", tools: ["read"], instructions: "Plan." };
-    expect(AgentSchema.parse(a)).toEqual(a);
+describe("input schemas", () => {
+  it("rejects bad feature keys and blocked without reason", () => {
+    expect(FeatureInputSchema.safeParse({ key: "F 01", behavior: "b", verification: "v" }).success).toBe(false);
+    expect(
+      FeatureInputSchema.safeParse({ key: "F01", behavior: "b", verification: "v", state: "blocked" }).success,
+    ).toBe(false);
   });
 
-  it("requires agent id, role, instructions", () => {
-    expect(() => AgentSchema.parse({ role: "x", instructions: "y" })).toThrow();
+  it("accepts a valid feature and applies defaults", () => {
+    const r = FeatureInputSchema.parse({ key: "F01", behavior: "b", verification: "v" });
+    expect(r.state).toBe("not_started");
+    expect(r.dependsOn).toEqual([]);
+    expect(r.exclusive).toBe(false);
   });
 
-  it("accepts a valid feature and constrains state", () => {
-    const f = { id: "F01", behavior: "b", verification: "npm test", state: "active" };
-    expect(FeatureSchema.parse(f).state).toBe("active");
-    expect(() => FeatureSchema.parse({ ...f, state: "done" })).toThrow();
+  it("handoff force requires a reason", () => {
+    expect(HandoffInputSchema.safeParse({ summary: "s", force: true }).success).toBe(false);
+    expect(HandoffInputSchema.safeParse({ summary: "s", force: true, reason: "r" }).success).toBe(true);
   });
 
-  it("defaults progress arrays to empty", () => {
-    const p = ProgressSchema.parse({ updatedAt: "2026-06-04T00:00:00Z" });
-    expect(p.completed).toEqual([]);
-    expect(p.nextSteps).toEqual([]);
-  });
-
-  it("accepts a valid decision and config", () => {
-    expect(DecisionSchema.parse({ id: "D01", date: "2026-06-04", title: "t", rationale: "r" }).id).toBe("D01");
-    expect(ConfigSchema.parse({ name: "repo", hardConstraints: [] }).hardConstraints).toEqual([]);
+  it("repo config defaults and doc slug validation", () => {
+    const r = RepoConfigInputSchema.parse({ name: "n" });
+    expect(r.hardConstraints).toEqual([]);
+    expect(r.checkCommands).toEqual([]);
+    expect(DocInputSchema.safeParse({ kind: "note", slug: "Bad Slug", title: "t", body: "b" }).success).toBe(false);
+    expect(DocInputSchema.safeParse({ kind: "note", slug: "ok-slug", title: "t", body: "b" }).success).toBe(true);
   });
 });
