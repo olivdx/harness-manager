@@ -124,3 +124,26 @@ describe("DEFAULT_AGENTS", () => {
     }
   });
 });
+
+const KNOWN_TOOLS = new Set([
+  "harness_init", "harness_relink", "harness_update_config", "harness_get_context", "harness_list_features",
+  "harness_upsert_feature", "harness_claim_task", "harness_release_task", "harness_reopen_feature",
+  "harness_mark_merged", "harness_verify_feature", "harness_run_checks", "harness_get_run",
+  "harness_check_readiness", "harness_update_notes", "harness_add_decision", "harness_list_decisions",
+  "harness_upsert_agent", "harness_save_doc", "harness_get_doc", "harness_list_docs", "harness_handoff",
+]);
+const tokens = (s: string) => s.match(/harness_[a-z_]+/g) ?? [];
+
+describe("tool name consistency", () => {
+  it("only names real harness tools", () => {
+    for (const a of DEFAULT_AGENTS) {
+      for (const t of [...tokens(a.instructions), ...(a.tools ?? [])]) expect(KNOWN_TOOLS.has(t), `${a.key}: ${t}`).toBe(true);
+    }
+    for (const t of tokens(OPERATING_RULES)) expect(KNOWN_TOOLS.has(t), t).toBe(true);
+  });
+  it("tools include every tool named in instructions", () => {
+    for (const a of DEFAULT_AGENTS) {
+      for (const t of tokens(a.instructions)) expect(a.tools ?? [], `${a.key}: ${t}`).toContain(t);
+    }
+  });
+});
