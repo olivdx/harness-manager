@@ -56,7 +56,9 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
 
   const started = Date.now();
   const timer = setInterval(() => {
-    ctx.reportProgress("still working").catch(() => {});
+    void Promise.resolve()
+      .then(() => ctx.reportProgress("still working"))
+      .catch(() => {});
   }, PROGRESS_INTERVAL_MS);
 
   let result: ToolResult;
@@ -64,9 +66,10 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
   try {
     const outcome = await withDbErrors(() => def.handler(args, scoped));
     if (outcome.sessionId) sessionId = outcome.sessionId;
-    result = text(JSON.stringify(outcome.data, null, 2));
+    result = text(JSON.stringify(outcome.data ?? null, null, 2));
   } catch (e) {
     ok = false;
+    if (!(e instanceof HarnessError)) console.error(`harness-mcp: internal error in ${name}:`, e instanceof Error ? (e.stack ?? e.message) : e);
     result =
       e instanceof HarnessError
         ? text(e.toAgentText(), true)
