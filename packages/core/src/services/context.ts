@@ -1,0 +1,184 @@
+import { withDbErrors } from "../db/client.js";
+import { OPERATING_RULES } from "../domain/operating-rules.js";
+import type { DocKind, FeatureState, RepoStatus } from "../generated/prisma/client.js";
+import type { HarnessDeps } from "../harness.js";
+import type { CheckCommand } from "../schemas/index.js";
+import type { ChecksService } from "./checks.js";
+import type { FeatureService } from "./features.js";
+import type { KnowledgeService } from "./knowledge.js";
+import type { RepoService } from "./repos.js";
+import type { RunService } from "./runs.js";
+import type { SessionService } from "./sessions.js";
+
+export interface ManagedContext {
+  managed: true;
+  /** OPERATING_RULES; present only when the session was just opened. */
+  rules?: string;
+  repo: {
+    name: string;
+    description: string | null;
+    status: RepoStatus;
+    hardConstraints: string[];
+    setupCommand: string | null;
+    checkCommands: CheckCommand[];
+    mainBranch: string;
+  };
+  session: { id: string; worktreePath: string; branch: string | null; startCommit: string; reused: boolean };
+  claim: {
+    key: string;
+    behavior: string;
+    verification: string;
+    state: FeatureState;
+    pauseNote: string | null;
+    blockedReason: string | null;
+  } | null;
+  queue: Record<FeatureState, number>;
+  /** At least one feature and none is not_started/active/blocked. */
+  done: boolean;
+  activeElsewhere: Array<{ key: string; worktreePath: string; branch: string | null; state: FeatureState }>;
+  nextReady: Array<{ key: string; behavior: string }>;
+  readyToMerge: Array<{ key: string; branch: string | null; commitSha: string; diffStat: unknown }>;
+  notes: { knownIssues: string[]; nextSteps: string[] };
+  recentDecisions: Array<{ key: string; date: string; title: string }>;
+  docs: Array<{ slug: string; kind: DocKind; title: string; trigger: string | null }>;
+  agents: Array<{ key: string; role: string; model: string | null; instructions: string }>;
+  readiness: { ready: boolean; missing: string[] };
+  warnings: string[];
+}
+
+export type ContextResult = { managed: false; relinkSuggested: boolean } | ManagedContext;
+
+const STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+function issueChecks(report: unknown): string[] {
+  if (typeof report !== "object" || report === null) return [];
+  const issues = (report as { issues?: unknown }).issues;
+  if (!Array.isArray(issues)) return [];
+  const out: string[] = [];
+  for (const i of issues) {
+    const c = (i as { check?: unknown } | null)?.check;
+    if (typeof c === "string" && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+export class ContextService {
+  constructor(
+    private readonly deps: HarnessDeps,
+    private readonly repos: RepoService,
+    private readonly sessions: SessionService,
+    private readonly knowledge: KnowledgeService,
+    private readonly runs: RunService,
+    private readonly features: FeatureService,
+    private readonly checks: ChecksService,
+  ) {}
+
+  getContext(repoRoot: string): Promise<ContextResult> {
+    return withDbErrors(() => this.build(repoRoot), this.deps.databaseUrl);
+  }
+
+  private async build(repoRoot: string): Promise<ContextResult> {
+    const { prisma } = this.deps;
+    const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
+    if (!repo) return { managed: false, relinkSuggested: relinkCandidate !== null };
+
+    await this.sessions.sweepDead(repo.id);
+    await this.runs.sweepOrphans();
+    // Open the session before refreshing git state so automated transitions are attributed to it.
+    const { session, reused, previous } = await this.sessions.openOrReuse(repo, info);
+    await this.features.refreshGitState(repo, info, session.id);
+
+    const [all, nextReady, passing, notes, decisions, docs, agents, readiness, mainBranch] = await Promise.all([
+      prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
+      this.features.list(repo.id, { ready: true }),
+      prisma.feature.findMany({
+        where: { repoId: repo.id, state: "passing" },
+        include: { passedRun: { select: { commitSha: true, diffStat: true } } },
+        orderBy: { key: "asc" },
+      }),
+      this.knowledge.getNotes(repo.id),
+      this.knowledge.listDecisions(repo.id, 5),
+      this.knowledge.listDocs(repo.id),
+      this.knowledge.listAgents(repo.id),
+      this.checks.quickReadiness(repo),
+      this.repos.mainBranch(repo, info),
+    ]);
+
+    const queue = Object.fromEntries(STATES.map((s) => [s, 0])) as Record<FeatureState, number>;
+    for (const f of all) queue[f.state]++;
+    const done = all.length > 0 && queue.not_started + queue.active + queue.blocked === 0;
+
+    const held = (f: (typeof all)[number]) => f.state === "active" || f.state === "blocked";
+    const mine = all.find((f) => held(f) && f.claimWorktree === info.worktreePath) ?? null;
+
+    const warnings: string[] = [];
+    if (previous && (previous.status === "unclean" || previous.status === "abandoned")) {
+      const checks = issueChecks(previous.handoffReport);
+      warnings.push(
+        `Previous session in this worktree ended ${previous.status}` +
+          (checks.length ? ` (issues: ${checks.join(", ")})` : "") +
+          `. Review it before continuing.`,
+      );
+      if (previous.status === "abandoned" && mine) {
+        warnings.push(
+          `Claim ${mine.key} was inherited from an abandoned session. Read its pauseNote, then verify it or release it.`,
+        );
+      }
+    }
+    for (const f of all) {
+      if (f.regressed) warnings.push(`${f.key} regressed: its verification fails again. Re-verify it and fix before merging.`);
+      if (f.stale) warnings.push(`${f.key} is stale: the branch changed since it last passed. Re-run verification before merging.`);
+    }
+
+    return {
+      managed: true,
+      ...(reused ? {} : { rules: OPERATING_RULES }),
+      repo: {
+        name: repo.name,
+        description: repo.description,
+        status: repo.status,
+        hardConstraints: strings(repo.hardConstraints),
+        setupCommand: repo.setupCommand,
+        checkCommands: Array.isArray(repo.checkCommands) ? (repo.checkCommands as CheckCommand[]) : [],
+        mainBranch,
+      },
+      session: {
+        id: session.id,
+        worktreePath: session.worktreePath,
+        branch: info.branch,
+        startCommit: session.startCommit,
+        reused,
+      },
+      claim: mine && {
+        key: mine.key,
+        behavior: mine.behavior,
+        verification: mine.verification,
+        state: mine.state,
+        pauseNote: mine.pauseNote,
+        blockedReason: mine.blockedReason,
+      },
+      queue,
+      done,
+      activeElsewhere: all
+        .filter((f) => held(f) && f.claimWorktree !== info.worktreePath)
+        .map((f) => ({ key: f.key, worktreePath: f.claimWorktree ?? "", branch: f.claimBranch, state: f.state })),
+      nextReady: nextReady.slice(0, 5).map((f) => ({ key: f.key, behavior: f.behavior })),
+      readyToMerge: passing.map((f) => ({
+        key: f.key,
+        branch: f.claimBranch,
+        commitSha: f.passedRun?.commitSha ?? "",
+        diffStat: f.passedRun?.diffStat ?? null,
+      })),
+      notes: { knownIssues: strings(notes.knownIssues), nextSteps: strings(notes.nextSteps) },
+      recentDecisions: decisions.map((d) => ({ key: d.key, date: d.date, title: d.title })),
+      docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
+      agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
+      readiness,
+      warnings,
+    };
+  }
+}
