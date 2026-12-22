@@ -1,5 +1,6 @@
-# Central harness stack: postgres + one-shot migrate + read-only api + dashboard.
-# The MCP server runs on the host (stdio) and connects to postgres on 127.0.0.1:5434.
+# Central harness stack: postgres + one-shot migrate + dashboard.
+# The API and the MCP server run on the host as one process (pnpm server, 127.0.0.1:4000) and
+# connect to postgres on 127.0.0.1:5434; the dashboard reaches them via host.docker.internal.
 #
 #   docker compose up -d --build
 #
@@ -38,21 +39,6 @@ services:
         condition: service_healthy
     restart: "no"
 
-  harness-api:
-    image: harness-manager:local
-    build: .
-    command: ["node", "--import", "tsx", "packages/api/src/index.ts"]
-    restart: unless-stopped
-    environment:
-      HARNESS_DATABASE_URL: *db-url
-      HOST: 0.0.0.0
-      PORT: "4000"
-    ports:
-      - "127.0.0.1:4000:4000"
-    depends_on:
-      harness-migrate:
-        condition: service_completed_successfully
-
   harness-web:
     image: harness-manager:local
     build: .
@@ -60,11 +46,12 @@ services:
     command: ["node_modules/.bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]
     restart: unless-stopped
     environment:
-      HARNESS_API_BASE: http://harness-api:4000
+      # The API runs on the host (pnpm server / the HarnessServer task), bound to 127.0.0.1:4000.
+      HARNESS_API_BASE: http://host.docker.internal:4000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3000:3000"
-    depends_on:
-      - harness-api
 
 volumes:
   harness_pg_data:

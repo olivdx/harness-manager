@@ -19,6 +19,12 @@
       ],
       "@harness/core/testing": [
         "packages/core/src/testing/index.ts"
+      ],
+      "@harness/mcp": [
+        "packages/mcp/src/lib.ts"
+      ],
+      "@harness/api": [
+        "packages/api/src/index.ts"
       ]
     }
   },

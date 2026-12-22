@@ -1,0 +1,25 @@
+{
+  "name": "@harness/server",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": { "harness-server": "dist/harness-server.mjs" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@harness/api": "workspace:*",
+    "@harness/core": "workspace:*",
+    "@harness/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@prisma/adapter-pg": "7.8.0",
+    "@prisma/client": "7.8.0",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.2.0",
+    "pg": "^8.13.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.3.5"
+  }
+}

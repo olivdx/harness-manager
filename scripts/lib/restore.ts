@@ -9,6 +9,9 @@ import { backup } from "./backup.js";
 export const USAGE =
   "Usage: pnpm db:restore <backups/harness-YYYYMMDD-HHmm.sql.gz> [--db <name>]  (default: the live database, POSTGRES_DB of harness-postgres; a safety backup is taken first)";
 
+/** Plain identifier only: psql reads anything else (dbname=x, URIs, options) as a connection string. */
+const DB_NAME = /^[A-Za-z_][A-Za-z0-9_$-]{0,62}$/;
+
 const EXEC = ["docker", "compose", "exec", "-T", "harness-postgres"] as const;
 
 /** Prints the container's POSTGRES_DB: the live database compose created from HARNESS_PG_DB (default harness). */
@@ -75,7 +78,7 @@ export async function restore(opts: { file: string; db?: string }, deps: Restore
     deps.error(USAGE);
     return 1;
   }
-  if (opts.db !== undefined && (opts.db === "" || opts.db.startsWith("-"))) {
+  if (opts.db !== undefined && !DB_NAME.test(opts.db)) {
     deps.error(`db:restore: invalid database name: ${opts.db}`);
     return 1;
   }

@@ -1,5 +1,6 @@
 import { Bot, FolderGit2 } from "lucide-react";
 import { listRepos, live } from "@/lib/api";
+import { countLiveAgents } from "@/lib/live";
 import { isApiProblem, load } from "@/lib/load";
 import { firstParam, type SearchParams } from "@/lib/params";
 import { ApiNotice } from "@/components/ui/ApiNotice";
@@ -17,7 +18,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const [repos, liveData] = loaded;
 
   const ready = repos.filter((r) => r.status === "ready").length;
-  const agentsLive = liveData.agents.filter((a) => a.status !== "orphaned").length;
+  const agentsLive = countLiveAgents(liveData.agents);
   const checks = liveData.runs.length;
 
   return (

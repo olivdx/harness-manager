@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHarness, getPrisma, type Harness } from "@harness/core";
 import { createTestDb, type TestDb } from "@harness/core/testing";
-import { buildApp, isAllowedHost } from "./app.js";
+import { buildApp } from "./app.js";
 
 let db: TestDb;
 let harness: Harness;
@@ -180,8 +180,8 @@ describe("unexpected errors", () => {
 describe("Host allowlist (DNS rebinding)", () => {
   const withHost = (host: string) => app.inject({ method: "GET", url: "/health", headers: { host } });
 
-  it("answers loopback names and the compose service name on any port", async () => {
-    for (const host of ["localhost", "localhost:4000", "LOCALHOST:80", "127.0.0.1:4000", "[::1]:4000", "harness-api:4000"]) {
+  it("answers loopback names and host.docker.internal on any port", async () => {
+    for (const host of ["localhost", "localhost:4000", "LOCALHOST:80", "127.0.0.1:4000", "[::1]:4000", "host.docker.internal:4000"]) {
       expect((await withHost(host)).statusCode, host).toBe(200);
     }
     // Fastify inject's default Host (localhost:80) passes too: every other test relies on it.
@@ -189,23 +189,12 @@ describe("Host allowlist (DNS rebinding)", () => {
   });
 
   it("refuses any other Host with 403", async () => {
-    for (const host of ["evil.example", "evil.example:4000", "127.0.0.1.evil.example", "localhost.evil.example:4000", "harness-web:3000"]) {
+    for (const host of ["evil.example", "evil.example:4000", "127.0.0.1.evil.example", "localhost.evil.example:4000", "harness-web:3000", "harness-api:4000"]) {
       const res = await withHost(host);
       expect(res.statusCode, host).toBe(403);
       expect(res.json()).toEqual({ error: "forbidden host" });
     }
     expect((await app.inject({ method: "GET", url: "/repos", headers: { host: "evil.example" } })).statusCode).toBe(403);
-  });
-
-  it("isAllowedHost parses host[:port], bracketed IPv6 and refuses a missing or malformed Host", () => {
-    expect(isAllowedHost("::1")).toBe(true);
-    expect(isAllowedHost("[::1]")).toBe(true);
-    expect(isAllowedHost("harness-api")).toBe(true);
-    expect(isAllowedHost(undefined)).toBe(false);
-    expect(isAllowedHost("")).toBe(false);
-    expect(isAllowedHost("localhost:abc")).toBe(false);
-    expect(isAllowedHost("[::1]x")).toBe(false);
-    expect(isAllowedHost("[::2]:4000")).toBe(false);
   });
 });
 

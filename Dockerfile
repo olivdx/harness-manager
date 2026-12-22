@@ -1,5 +1,5 @@
-# One image for harness-migrate / harness-api / harness-web; each compose service picks its command.
-# The MCP server is a stdio bundle that runs on the host and is not part of this image.
+# One image for harness-migrate / harness-web; each compose service picks its command.
+# The API + MCP server (packages/server) runs on the host and is not served from this image.
 ARG NODE_VERSION=22
 
 # --- deps: workspace install from manifests only (cache-friendly, no lifecycle scripts) ---
@@ -10,6 +10,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/api/package.json packages/api/
 COPY packages/core/package.json packages/core/
 COPY packages/mcp/package.json packages/mcp/
+COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
@@ -27,5 +28,6 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
 USER node
-EXPOSE 3000 4000
-CMD ["node", "--import", "tsx", "packages/api/src/index.ts"]
+EXPOSE 3000
+# Default: the dashboard. Compose overrides the command per service (migrate runs from /app).
+CMD ["sh", "-c", "cd packages/web && exec node_modules/.bin/next start -p 3000 -H 0.0.0.0"]

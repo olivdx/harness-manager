@@ -1,6 +1,6 @@
 # Harness Manager
 
-A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through a stdio MCP server** that runs on the host. State lives in Postgres. A read-only API and a dark live dashboard show what every agent is doing.
+A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through the harness MCP server**, a host process that serves MCP over HTTP at `http://127.0.0.1:4000/mcp`. State lives in Postgres. A read-only API and a dark live dashboard show what every agent is doing.
 
 Managed repos stay free of AI traces: no `AGENTS.md`, `CLAUDE.md`, plan files or `.harness/` directory, and no AI commit trailers (the handoff trace guard flags them).
 
@@ -16,16 +16,18 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 │   ├─ worker 1 ───────────┤   worktree A, own branch, holds task F01           │
 │   ├─ worker 2 ───────────┤   worktree B, own branch, holds task F02           │
 │   └─ worker N ───────────┤   …                                                │
-│                          │ stdio (one MCP process per client session)         │
+│                          │ MCP over HTTP (one MCP session per client session)│
 │                          ▼                                                    │
-│                 harness MCP (Node, on the host)                               │
-│                  ├─ claims tasks atomically (Postgres transaction)            │
-│                  ├─ runs verify / checks in the right worktree (shared queue) │
-│                  └─ records session events and heartbeats                     │
+│  harness server (Node, on the host, 127.0.0.1:4000, started at logon)         │
+│   ├─ /mcp   claims tasks atomically (Postgres transaction)                    │
+│   │         runs verify / checks in the right worktree (shared queue)         │
+│   │         records session events and heartbeats                             │
+│   └─ GET    read-only dashboard API                                           │
 │                          │ postgresql://localhost:5434                        │
 │  ┌──────────── Docker ───▼──────────────────────────────────────────────────┐ │
-│  │  harness-postgres ◀── harness-api :4000 ◀── harness-web :3000            │ │
-│  │  (volume harness_pg_data)     harness-migrate (runs once)                │ │
+│  │  harness-postgres (volume harness_pg_data)                               │ │
+│  │  harness-migrate (runs once)                                             │ │
+│  │  harness-web :3000 ── calls the host server at host.docker.internal:4000 │ │
 │  └──────────────────────────────────────────────────────────────────────────┘ │
 │                                                                               │
 │  Browser ─▶ dashboard: who holds which task, what is running, what is ready   │
@@ -43,26 +45,81 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 
 ```bash
 cp .env.example .env           # optional, see below
-docker compose up -d --build   # postgres :5434, api :4000, dashboard :3000
-pnpm install                   # postinstall runs prisma generate and builds the MCP bundle
+pnpm install                   # postinstall runs prisma generate and builds the MCP and server bundles
+docker compose up -d --build   # postgres :5434, migrations, dashboard :3000
+pnpm server:install            # Windows: register the server to start at logon, and start it
 ```
 
 `.env` is optional: you need it only to change the Postgres credentials (`HARNESS_PG_USER`, `HARNESS_PG_PASSWORD`, `HARNESS_PG_DB`, default `harness`) or `HARNESS_MAX_PARALLEL_RUNS`. Set the credentials **before the first `docker compose up`**: Postgres reads them only when it initialises an empty volume. If you change them, update `HARNESS_DATABASE_URL` to match.
 
-`docker compose up` runs `harness-migrate` once, so the database is migrated for you. If you run the API or web on the host instead of in Docker, apply migrations yourself with `pnpm db:migrate`.
+`docker compose up` runs `harness-migrate` once, so the database is migrated for you. If you run the server or web on the host instead, apply migrations yourself with `pnpm db:migrate`.
 
-The MCP bundle is `packages/mcp/dist/harness-mcp.mjs`. Rebuild it with `pnpm --filter @harness/mcp build` (or `pnpm build`).
+The server bundle is `packages/server/dist/harness-server.mjs`. Rebuild it with `pnpm --filter @harness/server build` (or `pnpm build`).
+
+### Running the server
+
+The harness server runs **on the host**, not in Docker. It listens on `127.0.0.1:4000` (override the port with `HARNESS_SERVER_PORT`) and serves both the dashboard API and MCP (`/mcp`, Streamable HTTP). The dashboard container reaches it at `host.docker.internal:4000`.
+
+| Command | What it does |
+| --- | --- |
+| `pnpm server` | Run the server in the foreground (any OS; stop it with Ctrl+C) |
+| `pnpm server:install` | Windows: register the Scheduled Task `HarnessServer` (starts at logon, runs hidden; the launcher restarts the server 60 s after it exits with an error) and start it, then wait up to 15 s for `/health` |
+| `pnpm server:status` | Print the server's `/health` answer, or fail if it is not reachable (any OS) |
+| `pnpm server:restart` | Stop and start the server. Needed after changing PATH, the toolchain or `.env`, or after pulling new code (then run `pnpm build` first) |
+| `pnpm server:uninstall` | Remove the Scheduled Task and stop the server |
+
+`server:install`, `server:restart` and `server:uninstall` are Windows-only. On other systems, run `pnpm server` under your own service manager. `server:install` and `server:restart` print that the server is running, or fail with `did not come up within 15 s`.
+
+Things to know about the Windows task:
+
+- **Elevation.** If `pnpm server:install` prints "Access is denied", run it from an elevated terminal. The task still runs as you, with limited rights.
+- **Node path.** `server:install` records the absolute path of the `node.exe` that ran it. After you move or upgrade Node (nvm, fnm, volta), run `server:install` again; `server:restart` is not enough.
+- **PATH.** The server sees the environment from your logon, not PATH entries added in a shell profile. A check command that relies on a profile-only tool can fail under the server although it works in your terminal.
+- **Restart on failure.** The launcher (`scripts/server/harness-server.vbs`) writes a line to the log and starts the server again 60 s after it exits with an error. An exit with code 0 (a normal stop) ends it. To see this once: end the server's `node.exe` in Task Manager (Details tab: add the "Command line" column and pick the `node.exe` whose command line contains `harness-server.mjs`), then watch `logs/harness-server.log` and `pnpm server:status` for about a minute. Task Scheduler's own restart setting only covers a task that fails to launch.
+- **Port range.** Windows can reserve ranges of ports (Hyper-V, WSL2). If the server cannot use its port, see Troubleshooting.
+
+Log file: `logs/harness-server.log`, every line with an ISO timestamp. At 5 MB it is renamed to `logs/harness-server.log.1` (one old file is kept, replacing the previous one). When you run `pnpm server` by hand, output goes to the terminal.
 
 Configuration is read from `<install dir>/.env`, found from the location of the bundle file (not from the current directory). Variables:
 
 - `HARNESS_DATABASE_URL` — Postgres connection string (the default points at `localhost:5434`)
+- `HARNESS_SERVER_PORT` — optional, port of the server (default `4000`). If you change it, also change the client URLs and `HARNESS_API_BASE` in `docker-compose.yml` (the dashboard container's target), then `docker compose up -d`. `pnpm server:status` and the health check of `server:install` read it from `.env`
+- `HARNESS_MCP_IDLE_MINUTES` — optional, close an MCP session after this many idle minutes (default `120`). A client that closes without ending its session can show as a live agent until then. Sessions of a server that was killed (reboot, `server:restart`) are cleaned when the next server starts
 - `HARNESS_MAX_PARALLEL_RUNS` — optional, cap on concurrent verify/check runs
+
+The server accepts only the Host names `127.0.0.1`, `localhost`, `::1` and `host.docker.internal`, and rejects a foreign `Origin` on `/mcp` with 403.
 
 ## Connect your AI client (user level)
 
-Configure the MCP server at user level so managed repos stay clean. Point `node` directly at the bundle, using its **absolute path**.
+Configure the MCP server at user level so managed repos stay clean. The server must be running (`pnpm server:status`).
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http --scope user harness http://127.0.0.1:4000/mcp
+```
+
+Switching from the stdio setup? The old entry has the same name, so remove it first: `claude mcp remove harness -s user`, then run the command above. In Cursor, replace the `command`/`args` entry of `harness` with `{"url": "http://127.0.0.1:4000/mcp"}` (see below). If your checkout still has the old `harness-api` container, run `docker compose up -d --build --remove-orphans`; otherwise it keeps port 4000 and the server cannot start.
 
 **Cursor** — `~/.cursor/mcp.json` (Windows: `%USERPROFILE%\.cursor\mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "harness": {
+      "url": "http://127.0.0.1:4000/mcp"
+    }
+  }
+}
+```
+
+This repo's own `.cursor/mcp.json` already uses this URL.
+
+### Fallback: stdio
+
+If the HTTP server cannot be used, a client can spawn its own MCP process over stdio. It needs no running server, only Postgres. Point `node` directly at the bundle, using its **absolute path**.
+
+Cursor:
 
 ```json
 {
@@ -77,15 +134,13 @@ Configure the MCP server at user level so managed repos stay clean. Point `node`
 
 On Windows, if Cursor cannot find `node`, use the full path to `node.exe` as `command` (for example `C:/Program Files/nodejs/node.exe`).
 
-**Claude Code:**
+Claude Code:
 
 ```bash
 claude mcp add --scope user harness -- node <path>/packages/mcp/dist/harness-mcp.mjs
 ```
 
-Do **not** use `pnpm exec` or `npx`: on Windows these are `.cmd` shims, which fail with `Connection closed`.
-
-This repo's own `.cursor/mcp.json` already points at the bundle with `${workspaceFolder}`.
+Do **not** use `pnpm exec` or `npx`: on Windows these are `.cmd` shims, which fail with `Connection closed`. The stdio bundle is rebuilt by `pnpm --filter @harness/mcp build`.
 
 ## One-time machine setup
 
@@ -166,7 +221,7 @@ A normal merge is detected by ancestry. A **squash merge is not detected**, so a
 
 ## Dashboard
 
-Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API (GET only) is at <http://127.0.0.1:4000>.
+Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API (GET only) is served by the host server at <http://127.0.0.1:4000>.
 
 | Page | Shows |
 | --- | --- |
@@ -197,19 +252,25 @@ pnpm db:restore <file> --db scratch             # restore into another database
 ## Development
 
 ```bash
-pnpm test      # vitest, all projects (needs Postgres on 5434)
+pnpm test      # vitest, all projects (needs Postgres on 5434; server tests use ephemeral ports, never 4000)
 pnpm build     # nx run-many -t build
 pnpm docs:prompts   # regenerate docs/HARNESS_PROMPTS.md after editing prompts.ts
 ```
 
-Packages: `packages/core` (domain logic), `packages/mcp` (stdio MCP server), `packages/api` (Fastify, read-only), `packages/web` (Next.js dashboard). The test `prompts-doc.spec.ts` fails if `docs/HARNESS_PROMPTS.md` is out of date.
+Packages: `packages/core` (domain logic), `packages/mcp` (MCP tools and prompts, plus the stdio fallback bundle), `packages/api` (Fastify, read-only API), `packages/server` (host process: API + MCP over HTTP), `packages/web` (Next.js dashboard). The test `prompts-doc.spec.ts` fails if `docs/HARNESS_PROMPTS.md` is out of date.
 
 ## Troubleshooting
 
 | Problem | Fix |
 | --- | --- |
-| Tools fail with a database error | Postgres is down. Run `docker compose up -d` and check `docker compose ps` (`harness-postgres` on 127.0.0.1:5434). |
-| MCP shows `Connection closed` (Windows) | The client could not spawn the server. Use `node` / the full `node.exe` path with the absolute bundle path; never `pnpm exec` or `npx`. Rebuild the bundle if missing. |
+| Tools fail with a database error | Postgres is down. Run `docker compose up -d` and check `docker compose ps` (`harness-postgres` on 127.0.0.1:5434). `/health` reports `db:false` meanwhile. |
+| MCP client reports a connection error, or the dashboard shows no data | The host server is down. Run `pnpm server:status`, then `pnpm server:restart`. Check `logs/harness-server.log`. |
+| Port 4000 is busy | The server exits with a clear message in the log, and the launcher retries after 60 s. Free the port (or set `HARNESS_SERVER_PORT` in `.env`, then update the client URLs and `HARNESS_API_BASE` in `docker-compose.yml`), then `pnpm server:restart`. |
+| Port 4000 is reserved by Windows | The log says the port "is not allowed (EACCES)". List the reserved ranges with `netsh int ipv4 show excludedportrange protocol=tcp`; if 4000 is inside one, choose a port outside every range with `HARNESS_SERVER_PORT` (and update the client URLs and `HARNESS_API_BASE`), then `pnpm server:restart`. |
+| `pnpm server:install` says "Access is denied" | Run it from an elevated terminal. |
+| The dashboard cannot load, or Docker commands fail | Docker Desktop is not started. Start it, then `docker compose up -d`. The server itself does not need Docker, but Postgres does. |
+| Server still uses an old toolchain, PATH or `.env` | Run `pnpm server:restart`. |
+| MCP (stdio fallback) shows `Connection closed` on Windows | The client could not spawn the server. Use `node` / the full `node.exe` path with the absolute bundle path; never `pnpm exec` or `npx`. Rebuild the bundle if missing. |
 | The harness acts on the wrong repo or session | Pass `repoRoot` (the worktree's absolute path) on every call. |
 | Cloud agent cannot see the harness | Cloud agents cannot reach the local MCP. Run agents locally. |
 | A squash-merged feature still shows "ready to merge" | Call `harness_mark_merged`. |

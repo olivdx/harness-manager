@@ -10,3 +10,4 @@ prisma/dev.db
 packages/core/src/generated/
 .next/
 backups/
+logs/
