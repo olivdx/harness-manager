@@ -46,6 +46,16 @@ export * from "./skills/types.js";
 export { githubRemote, parseGithubUrl, splitRef, type ParsedGithubUrl } from "./skills/url.js";
 export { GitSkillFetcher, type Checkout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
 export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";
+export { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
+export {
+  SkillService,
+  type CatalogEntrySummary,
+  type InstalledSkill,
+  type InstalledSkillSummary,
+  type InstalledState,
+  type SkillFileView,
+  type SourceView,
+} from "./services/skills.js";
 export type {
   Repo,
   Feature,

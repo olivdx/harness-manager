@@ -8,6 +8,9 @@ import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
 import { SessionService } from "./services/sessions.js";
+import { SkillService } from "./services/skills.js";
+import { GitSkillFetcher, type SkillFetcher } from "./skills/fetcher.js";
+import { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
 
 export interface HarnessDeps {
   prisma: PrismaClient;
@@ -27,6 +30,8 @@ export interface Harness {
   checks: ChecksService;
   context: ContextService;
   read: ReadService;
+  /** Machine-wide skill sources and installed skills (the Marketplace). */
+  skills: SkillService;
   /**
    * Stops the verification runs this process is executing (kills their commands, marks them error,
    * releases their slots), waiting at most ~5 s. Call it on exit, before abandoning sessions and
@@ -46,6 +51,10 @@ export function createHarness(opts: {
   pid?: number;
   maxParallelRuns?: number;
   now?: () => Date;
+  /** Reads skill sources; defaults to the git CLI against github.com. */
+  skillFetcher?: SkillFetcher;
+  /** Where installed skills are mirrored on disk; defaults to HARNESS_SKILLS_DIR or ~/.harness/skills. */
+  skillsDir?: string;
 }): Harness {
   const deps: HarnessDeps = {
     prisma: opts.prisma,
@@ -62,6 +71,11 @@ export function createHarness(opts: {
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks);
   const read = new ReadService(deps);
+  const skills = new SkillService(
+    deps,
+    opts.skillFetcher ?? new GitSkillFetcher(),
+    new SkillMirror(opts.skillsDir ?? defaultSkillsDir()),
+  );
   return {
     prisma: opts.prisma,
     repos,
@@ -72,6 +86,7 @@ export function createHarness(opts: {
     checks,
     context,
     read,
+    skills,
     shutdown: () => runs.shutdown(),
   };
 }
