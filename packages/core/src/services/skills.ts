@@ -10,6 +10,7 @@ import {
   DEFAULT_SKILL_LIMITS,
   SOURCE_NAME_RE,
   type CatalogEntry,
+  type CatalogFile,
   type CatalogWarning,
   type SkillFileData,
   type SkillLimits,
@@ -36,7 +37,8 @@ export interface SourceView {
   catalogCommit: string | null;
   fetchedAt: Date | null;
   warnings: CatalogWarning[];
-  entries: Array<CatalogEntrySummary & { installed: InstalledState | null }>;
+  /** The catalog's skills, then the installed skills that are no longer in it (`goneUpstream`). */
+  entries: Array<CatalogEntrySummary & { installed: InstalledState | null; goneUpstream: boolean }>;
 }
 
 export interface InstalledSkillSummary {
@@ -159,8 +161,41 @@ export class SkillService {
     return s;
   }
 
-  private view(s: SkillSource, skills: Skill[]): SourceView {
-    const byDir = new Map(skills.filter((k) => k.sourceId === s.id).map((k) => [k.dir, k]));
+  /** The stored files (path and size, code-unit order) of each of `skillIds`. */
+  private async fileLists(skillIds: string[]): Promise<Map<string, CatalogFile[]>> {
+    const out = new Map<string, CatalogFile[]>(skillIds.map((id) => [id, []]));
+    if (skillIds.length === 0) return out;
+    const rows = await this.deps.prisma.skillFile.findMany({
+      where: { skillId: { in: skillIds } },
+      select: { skillId: true, path: true, size: true },
+    });
+    for (const r of rows) out.get(r.skillId)!.push({ path: r.path, size: r.size });
+    for (const list of out.values()) list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return out;
+  }
+
+  /** An installed skill that is no longer in its source's catalog, shown from what the database holds. */
+  private goneEntry(k: Skill, files: CatalogFile[]): CatalogEntrySummary & { installed: InstalledState; goneUpstream: true } {
+    return {
+      dir: k.dir,
+      name: k.name,
+      description: k.description,
+      files,
+      totalSize: files.reduce((n, f) => n + f.size, 0),
+      treeSha: k.treeSha,
+      tooLarge: false,
+      installed: { key: k.key, treeSha: k.treeSha, updateAvailable: false },
+      goneUpstream: true,
+    };
+  }
+
+  private async view(s: SkillSource, skills: Skill[]): Promise<SourceView> {
+    const own = skills.filter((k) => k.sourceId === s.id);
+    const byDir = new Map(own.map((k) => [k.dir, k]));
+    const catalog = catalogOf(s) ?? [];
+    const listed = new Set(catalog.map((e) => e.dir));
+    const gone = own.filter((k) => !listed.has(k.dir)).sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+    const goneFiles = await this.fileLists(gone.map((k) => k.id));
     return {
       id: s.id,
       name: s.name,
@@ -172,10 +207,14 @@ export class SkillService {
       catalogCommit: s.catalogCommit,
       fetchedAt: s.fetchedAt,
       warnings: warningsOf(s),
-      entries: (catalogOf(s) ?? []).map(({ body: _body, ...e }) => {
-        const k = byDir.get(e.dir);
-        return { ...e, installed: k ? { key: k.key, treeSha: k.treeSha, updateAvailable: k.treeSha !== e.treeSha } : null };
-      }),
+      entries: [
+        ...catalog.map(({ body: _body, ...e }) => {
+          const k = byDir.get(e.dir);
+          const installed = k ? { key: k.key, treeSha: k.treeSha, updateAvailable: k.treeSha !== e.treeSha } : null;
+          return { ...e, installed, goneUpstream: false };
+        }),
+        ...gone.map((k) => this.goneEntry(k, goneFiles.get(k.id)!)),
+      ],
     };
   }
 
@@ -202,7 +241,7 @@ export class SkillService {
       this.deps.prisma.skillSource.findMany({ orderBy: { name: "asc" } }),
       this.deps.prisma.skill.findMany(),
     ]);
-    return sources.map((s) => this.view(s, skills));
+    return Promise.all(sources.map((s) => this.view(s, skills)));
   }
 
   private async sourceView(id: string): Promise<SourceView> {
@@ -246,7 +285,7 @@ export class SkillService {
           fetchedAt: this.deps.now(),
         },
       });
-      return this.view(created, []);
+      return await this.view(created, []);
     } catch (e) {
       if (isUniqueViolation(e)) throw taken();
       throw e;
@@ -286,12 +325,20 @@ export class SkillService {
     });
   }
 
-  async catalogEntry(sourceId: string, dir: string): Promise<CatalogEntry & { installed: InstalledState | null }> {
+  async catalogEntry(
+    sourceId: string,
+    dir: string,
+  ): Promise<CatalogEntry & { installed: InstalledState | null; goneUpstream: boolean }> {
     const s = await this.requireSource(sourceId);
     const entry = catalogOf(s)?.find((e) => e.dir === dir);
-    if (!entry) throw notFound(`Skill "${dir}" in source "${s.name}"`, "Reload the page to see the current catalog.");
     const k = await this.deps.prisma.skill.findFirst({ where: { sourceId, dir } });
-    return { ...entry, installed: k ? { key: k.key, treeSha: k.treeSha, updateAvailable: k.treeSha !== entry.treeSha } : null };
+    if (!entry) {
+      // Installed but no longer upstream: still shown (from the database) so it can be uninstalled.
+      if (k) return { ...this.goneEntry(k, (await this.fileLists([k.id])).get(k.id)!), body: k.body };
+      throw notFound(`Skill "${dir}" in source "${s.name}"`, "Reload the page to see the current catalog.");
+    }
+    const installed = k ? { key: k.key, treeSha: k.treeSha, updateAvailable: k.treeSha !== entry.treeSha } : null;
+    return { ...entry, installed, goneUpstream: false };
   }
 
   /**
@@ -358,7 +405,11 @@ export class SkillService {
         });
       }
     });
-    for (const { entry, files } of prepared) await this.mirror.write(s.name, entry.name, files);
+    for (const { entry, files } of prepared) {
+      // The database is the source of truth: a folder that cannot be written now (e.g. locked on Windows)
+      // keeps its old tree record, so get() and syncMirror() rewrite it later.
+      await this.mirror.write(s.name, entry.name, files, entry.treeSha).catch(() => undefined);
+    }
 
     const fresh = await this.requireSource(s.id);
     const keys = prepared.map((p) => `${s.name}:${p.entry.name}`);
@@ -397,6 +448,14 @@ export class SkillService {
           error: `Skill "${k.key}" is no longer in its source`,
           why: "The skill was removed upstream, so there is no newer version to update to.",
           fix: "Keep it as it is, or uninstall it.",
+        });
+      }
+      if (entry.name !== k.name) {
+        throw new HarnessError({
+          code: "INVALID_STATE",
+          error: `Skill "${k.key}" was renamed upstream to "${entry.name}"`,
+          why: "Updating would install it under the new name next to the old one.",
+          fix: `Uninstall "${k.key}", then install "${s.name}:${entry.name}".`,
         });
       }
       const [done] = await this.apply(s, [entry], input.catalogCommit);
@@ -439,6 +498,8 @@ export class SkillService {
     ]);
     // Code-unit order (as the scanner lists them), not the database collation.
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    // Agents run the skill's scripts from baseDir: bring a missing or drifted folder back in line first.
+    await this.repairMirror(k, s.name).catch(() => undefined);
     return { ...this.summary(k, s), sourceUrl: s.url, body: k.body, baseDir: this.mirror.dirFor(s.name, k.name), files };
   }
 
@@ -457,20 +518,31 @@ export class SkillService {
     };
   }
 
-  /** Rewrites the mirror folder of every installed skill that has none (e.g. after the folder was deleted). */
+  /**
+   * Rewrites the skill's mirror folder from the database when its recorded tree differs (missing or drifted).
+   * Runs in the source's write queue so it never interleaves with an install, update or uninstall.
+   */
+  private async repairMirror(k: Skill, sourceName: string): Promise<boolean> {
+    if ((await this.mirror.treeOf(sourceName, k.name)) === k.treeSha) return false;
+    return this.serial(k.sourceId, async () => {
+      const cur = await this.deps.prisma.skill.findUnique({ where: { id: k.id } });
+      if (!cur || (await this.mirror.treeOf(sourceName, cur.name)) === cur.treeSha) return false;
+      const files = await this.deps.prisma.skillFile.findMany({ where: { skillId: cur.id } });
+      await this.mirror.write(
+        sourceName,
+        cur.name,
+        files.map((f) => ({ path: f.path, content: Buffer.from(f.content) })),
+        cur.treeSha,
+      );
+      return true;
+    });
+  }
+
+  /** Rewrites the mirror folder of every installed skill whose folder is missing or out of date. */
   async syncMirror(): Promise<{ written: number }> {
     const rows = await this.deps.prisma.skill.findMany({ include: { source: true } });
     let written = 0;
-    for (const k of rows) {
-      if (await this.mirror.exists(k.source.name, k.name)) continue;
-      const files = await this.deps.prisma.skillFile.findMany({ where: { skillId: k.id }, orderBy: { path: "asc" } });
-      await this.mirror.write(
-        k.source.name,
-        k.name,
-        files.map((f) => ({ path: f.path, content: Buffer.from(f.content) })),
-      );
-      written++;
-    }
+    for (const k of rows) if (await this.repairMirror(k, k.source.name)) written++;
     return { written };
   }
 }

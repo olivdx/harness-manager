@@ -260,6 +260,20 @@ export class ApiUnreachableError extends Error {
   }
 }
 
+/** How long one Skill API write may take: it can clone a GitHub repo and store every file of a source. */
+export const API_WRITE_TIMEOUT_MS = 150_000;
+
+/** A Skill API write that got no answer within API_WRITE_TIMEOUT_MS: the server may still be working on it. */
+export class ApiWriteTimeoutError extends ApiUnreachableError {
+  constructor(url: string, options?: { cause?: unknown }) {
+    super(url, options);
+    this.name = "ApiWriteTimeoutError";
+    this.message =
+      `No answer from ${url} within ${API_WRITE_TIMEOUT_MS / 1000} s: the server may be still finishing. ` +
+      "Reload the page in a moment to see the result.";
+  }
+}
+
 /** The API answered with a non-2xx status; `message` is the body's `error` when present. */
 export class ApiError extends Error {
   readonly status: number;
@@ -320,12 +334,12 @@ async function errorParts(res: Response): Promise<{ error: string; fix?: string 
 }
 
 /**
- * POST or DELETE against the Skill API. Same timeout and error classes as `get`.
- * A 204 response yields null.
+ * POST or DELETE against the Skill API, which may clone a repo first: it waits API_WRITE_TIMEOUT_MS and a
+ * timeout is ApiWriteTimeoutError. Otherwise the same error classes as `get`. A 204 response yields null.
  */
 export async function send<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T | null> {
   const url = `${apiBase()}${path}`;
-  const signal = AbortSignal.timeout(API_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(API_WRITE_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -336,7 +350,7 @@ export async function send<T>(method: "POST" | "DELETE", path: string, body?: un
       body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
     });
   } catch (cause) {
-    throw new ApiUnreachableError(url, { cause });
+    throw signal.aborted ? new ApiWriteTimeoutError(url, { cause }) : new ApiUnreachableError(url, { cause });
   }
   if (!res.ok) {
     const parts = await errorParts(res);
@@ -347,7 +361,7 @@ export async function send<T>(method: "POST" | "DELETE", path: string, body?: un
   try {
     return (await res.json()) as T;
   } catch (cause) {
-    if (signal.aborted) throw new ApiUnreachableError(url, { cause });
+    if (signal.aborted) throw new ApiWriteTimeoutError(url, { cause });
     throw cause;
   }
 }

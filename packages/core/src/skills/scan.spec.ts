@@ -112,6 +112,18 @@ describe("scanSkills", () => {
 });
 
 describe("readSkillFiles", () => {
+  it("skips .git in a one-skill source at the repo root", async () => {
+    const root = await tree({
+      "SKILL.md": skillMd("name: solo\ndescription: Solo"),
+      "run.sh": "echo\n",
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".git/objects/ab/cdef": "x",
+    });
+    const { entries } = await scanSkills(root, "", stubTree);
+    expect(entries.map((e) => e.files.map((f) => f.path))).toEqual([["SKILL.md", "run.sh"]]);
+    expect((await readSkillFiles(root, "")).map((f) => f.path)).toEqual(["SKILL.md", "run.sh"]);
+  });
+
   it("returns every file byte-exact, sorted by POSIX path", async () => {
     const bin = Buffer.from([0x00, 0xff, 0x0d, 0x0a]);
     const root = await tree({ "s/a/z.bin": bin, "s/a/SKILL.md": "x", "s/a/sub/b.txt": "b" });

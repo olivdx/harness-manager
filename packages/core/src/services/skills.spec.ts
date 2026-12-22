@@ -26,6 +26,18 @@ const md = (name: string, description: string, body = "# Body\n") => `---\nname:
 const ALPHA = md("alpha", "Alpha skill", "# Alpha\n");
 const BETA = md("beta", "Beta skill");
 
+/** A mirror whose next `failWrites` writes fail, like a folder locked by another process. */
+class FlakyMirror extends SkillMirror {
+  failWrites = 0;
+  override async write(...args: Parameters<SkillMirror["write"]>): Promise<void> {
+    if (this.failWrites > 0) {
+      this.failWrites--;
+      throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    }
+    return super.write(...args);
+  }
+}
+
 function deps(): HarnessDeps {
   return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
 }
@@ -126,6 +138,20 @@ describe("sources", () => {
     expect(src.entries.map((e) => e.dir)).toEqual(["solo"]);
   });
 
+  it("never lists or installs .git files from a repo whose root holds SKILL.md", async () => {
+    const f = await createGitRepo();
+    fixtures.push(f);
+    await f.commit({ "SKILL.md": md("lone", "Lone skill"), "notes.txt": "n\n" }, "lone");
+    remotes.set("acme/lone", pathToFileURL(f.dir).href);
+    const src = await svc.addSource({ url: "https://github.com/acme/lone" });
+    expect(src.entries.map((e) => [e.dir, e.name])).toEqual([["", "lone"]]);
+    expect(src.entries[0]!.files.map((x) => x.path)).toEqual(["README.md", "SKILL.md", "notes.txt"]);
+
+    await svc.install({ sourceId: src.id, dir: "", catalogCommit: src.catalogCommit! });
+    const paths = (await db.prisma.skillFile.findMany({ where: { skill: { key: "lone:lone" } } })).map((r) => r.path).sort();
+    expect(paths).toEqual(["README.md", "SKILL.md", "notes.txt"]);
+  });
+
   it("returns one catalog entry with its body", async () => {
     const { src } = await kit("kit-entry");
     const entry = await svc.catalogEntry(src.id, "alpha");
@@ -215,6 +241,52 @@ describe("update and removal", () => {
     expect(await codeOf(svc.update({ key: "kit-gone:beta", catalogCommit: refreshed.catalogCommit! }))).toBe("INVALID_STATE");
   });
 
+  it("lists a gone skill in its source so it can be uninstalled, and the source removed", async () => {
+    const { f, src } = await kit("kit-gone-ui");
+    await svc.install({ sourceId: src.id, dir: "beta", catalogCommit: src.catalogCommit! });
+    await writeRaw(f, "skills/beta", null, "drop beta");
+    const refreshed = await svc.refreshSource(src.id);
+    expect(refreshed.entries.map((e) => [e.dir, e.goneUpstream, e.installed?.key ?? null])).toEqual([
+      ["alpha", false, null],
+      ["beta", true, "kit-gone-ui:beta"],
+    ]);
+    expect(refreshed.entries[1]).toMatchObject({
+      name: "beta",
+      description: "Beta skill",
+      files: [{ path: "SKILL.md", size: Buffer.byteLength(BETA) }],
+      totalSize: Buffer.byteLength(BETA),
+      tooLarge: false,
+      installed: { updateAvailable: false },
+    });
+    const listed = (await svc.listSources()).find((s) => s.id === src.id)!;
+    expect(listed.entries.map((e) => [e.dir, e.goneUpstream])).toEqual([
+      ["alpha", false],
+      ["beta", true],
+    ]);
+    expect(await svc.catalogEntry(src.id, "beta")).toMatchObject({
+      dir: "beta",
+      body: BETA,
+      goneUpstream: true,
+      installed: { key: "kit-gone-ui:beta" },
+    });
+
+    await svc.uninstall("kit-gone-ui:beta");
+    expect((await svc.listSources()).find((s) => s.id === src.id)!.entries.map((e) => e.dir)).toEqual(["alpha"]);
+    await svc.removeSource(src.id);
+  });
+
+  it("refuses an update whose skill was renamed upstream, keeping one skill", async () => {
+    const { f, src } = await kit("kit-ren");
+    await svc.install({ sourceId: src.id, dir: "alpha", catalogCommit: src.catalogCommit! });
+    await writeRaw(f, "skills/alpha/SKILL.md", Buffer.from(md("alpha2", "Alpha renamed")), "rename");
+    const refreshed = await svc.refreshSource(src.id);
+    const err = await svc.update({ key: "kit-ren:alpha", catalogCommit: refreshed.catalogCommit! }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HarnessError);
+    expect((err as HarnessError).code).toBe("INVALID_STATE");
+    expect((err as HarnessError).error).toContain("alpha2");
+    expect((await db.prisma.skill.findMany({ where: { sourceId: src.id } })).map((k) => k.key)).toEqual(["kit-ren:alpha"]);
+  });
+
   it("removes a source only once its skills are uninstalled", async () => {
     const { src } = await kit("kit-rm");
     await svc.installAll({ sourceId: src.id, catalogCommit: src.catalogCommit! });
@@ -273,5 +345,44 @@ describe("reading installed skills", () => {
     expect(await svc.syncMirror()).toEqual({ written: installed.length });
     expect((await fs.readFile(path.join(skillsDir, "kit-get", "alpha", "font.bin"))).equals(FONT)).toBe(true);
     expect(await svc.syncMirror()).toEqual({ written: 0 });
+  });
+});
+
+describe("mirror repair", () => {
+  /** Installs alpha, publishes v2 upstream and updates to it while the mirror write fails. */
+  async function driftedUpdate(repo: string) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hm-skills-flaky-"));
+    const mirror = new FlakyMirror(dir);
+    const service = new SkillService(deps(), fetcher, mirror);
+    const { f, src } = await kit(repo, service);
+    await service.install({ sourceId: src.id, dir: "alpha", catalogCommit: src.catalogCommit! });
+    await writeRaw(f, "skills/alpha/SKILL.md", Buffer.from(md("alpha", "Alpha v2")), "alpha v2");
+    const refreshed = await service.refreshSource(src.id);
+    mirror.failWrites = 1;
+    const updated = await service.update({ key: `${repo}:alpha`, catalogCommit: refreshed.catalogCommit! });
+    return { dir, service, updated, skillMd: path.join(dir, repo, "alpha", "SKILL.md") };
+  }
+
+  it("an update whose mirror write fails still succeeds, and get repairs the folder", async () => {
+    const { dir, service, updated, skillMd } = await driftedUpdate("kit-flaky");
+    try {
+      expect(updated.description).toBe("Alpha v2");
+      expect(await fs.readFile(skillMd, "utf8")).toContain("Alpha skill");
+      await service.get("kit-flaky:alpha");
+      expect(await fs.readFile(skillMd, "utf8")).toContain("Alpha v2");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("syncMirror rewrites a folder whose files drifted from the database", async () => {
+    const { dir, service, skillMd } = await driftedUpdate("kit-drift");
+    try {
+      expect((await service.syncMirror()).written).toBeGreaterThan(0);
+      expect(await fs.readFile(skillMd, "utf8")).toContain("Alpha v2");
+      expect(await service.syncMirror()).toEqual({ written: 0 });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });
