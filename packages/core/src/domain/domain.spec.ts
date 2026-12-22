@@ -161,9 +161,9 @@ function productionSources(dir = SRC): string[] {
 }
 
 describe("tool name consistency", () => {
-  it("has 22 unique tool names", () => {
-    expect(HARNESS_TOOL_NAMES).toHaveLength(22);
-    expect(KNOWN_TOOLS.size).toBe(22);
+  it("has 24 unique tool names", () => {
+    expect(HARNESS_TOOL_NAMES).toHaveLength(24);
+    expect(KNOWN_TOOLS.size).toBe(24);
   });
 
   it("every harness_* token in production sources is a real tool", () => {

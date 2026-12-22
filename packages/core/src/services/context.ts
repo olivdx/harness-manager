@@ -42,10 +42,17 @@ export interface ManagedContext {
   recentDecisions: Array<{ key: string; date: string; title: string }>;
   docs: Array<{ slug: string; kind: DocKind; title: string; trigger: string | null }>;
   agents: Array<{ key: string; role: string; model: string | null; instructions: string }>;
+  /** Skills installed on this machine; \`name\` is the key to pass to \`harness_get_skill\`. */
+  skills: SkillListing[];
   readiness: { ready: boolean; missing: string[] };
   /** The previous session of this worktree, when it ended unclean or abandoned: what to review. */
   previousSession: PreviousSession | null;
   warnings: string[];
+}
+
+export interface SkillListing {
+  name: string;
+  description: string;
 }
 
 export interface PreviousSession {
@@ -62,11 +69,20 @@ export interface UnmanagedContext {
   managed: false;
   relinkSuggested: boolean;
   rules: string;
+  skills: SkillListing[];
 }
 
 export type ContextResult = UnmanagedContext | ManagedContext;
 
 const STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
+
+/** Installed skills in key code-unit order (not the database collation). */
+async function listSkills(deps: HarnessDeps): Promise<SkillListing[]> {
+  const rows = await deps.prisma.skill.findMany({ select: { key: true, description: true } });
+  return rows
+    .map((r) => ({ name: r.key, description: r.description }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
@@ -109,7 +125,9 @@ export class ContextService {
   private async build(repoRoot: string): Promise<ContextResult> {
     const { prisma } = this.deps;
     const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
-    if (!repo) return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES };
+    if (!repo) {
+      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, skills: await listSkills(this.deps) };
+    }
 
     await this.sessions.sweepDead(repo.id);
     await this.runs.sweepOrphans();
@@ -117,7 +135,7 @@ export class ContextService {
     const { session, reused, previous } = await this.sessions.openOrReuse(repo, info);
     await this.features.refreshGitState(repo, info, session.id);
 
-    const [all, nextReady, passing, notes, decisions, docs, agents, readiness, mainBranch] = await Promise.all([
+    const [all, nextReady, passing, notes, decisions, docs, agents, skills, readiness, mainBranch] = await Promise.all([
       prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
@@ -129,6 +147,7 @@ export class ContextService {
       this.knowledge.listDecisions(repo.id, 5),
       this.knowledge.listDocs(repo.id),
       this.knowledge.listAgents(repo.id),
+      listSkills(this.deps),
       this.checks.quickReadiness(repo),
       this.repos.mainBranch(repo, info),
     ]);
@@ -221,6 +240,7 @@ export class ContextService {
       recentDecisions: decisions.map((d) => ({ key: d.key, date: d.date, title: d.title })),
       docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
       agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
+      skills,
       readiness,
       previousSession,
       warnings,
