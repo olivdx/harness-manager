@@ -36,10 +36,10 @@ async function repoWithSession() {
 }
 
 describe("knowledge tools", () => {
-  it("ALL_TOOLS names are unique, number 22 and match core's HARNESS_TOOL_NAMES", () => {
+  it("ALL_TOOLS names are unique, number 24 and match core's HARNESS_TOOL_NAMES", () => {
     const names = ALL_TOOLS.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toHaveLength(22);
+    expect(names).toHaveLength(24);
     expect(new Set(names)).toEqual(new Set(HARNESS_TOOL_NAMES));
   });
 

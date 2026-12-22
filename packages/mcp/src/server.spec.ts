@@ -37,7 +37,7 @@ describe("createMcpServer", () => {
     expect(text).toContain("Co-authored-by");
   });
 
-  it("lists the 22 tools", async () => {
+  it("lists the 24 tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...HARNESS_TOOL_NAMES].sort());
   });

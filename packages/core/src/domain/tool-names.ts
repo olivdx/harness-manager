@@ -22,6 +22,8 @@ export const HARNESS_TOOL_NAMES = [
   "harness_get_doc",
   "harness_list_docs",
   "harness_handoff",
+  "harness_get_skill",
+  "harness_get_skill_file",
 ] as const;
 
 export type HarnessToolName = (typeof HARNESS_TOOL_NAMES)[number];

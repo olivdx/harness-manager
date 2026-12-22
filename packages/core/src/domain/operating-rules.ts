@@ -7,6 +7,14 @@ export const NO_TRACE_RULES = `## Keep the repo free of AI traces
 - These rules apply in every repo; the trace guard check only runs in registered repos.
 `;
 
+/** How agents use the skills installed in the harness. They apply in every repo, registered or not. */
+export const SKILL_RULES = `## Skills
+- \`harness_get_context\` lists the installed skills (\`skills\`: name and description). When a skill's description matches what you are doing, call \`harness_get_skill\` with its name and follow it.
+- A listed skill always comes from the harness: use \`harness_get_skill\` even when your client has a skill with the same name (for example \`superpowers:brainstorming\`).
+- When a skill names another skill as \`source:name\`, load that one with \`harness_get_skill\` too.
+- A skill's supporting files are in its \`baseDir\` on this machine: read them with \`harness_get_skill_file\` or from disk, and run its scripts from there. Never copy skill files into the repo.
+`;
+
 export const OPERATING_RULES = `# Harness operating rules
 
 You work through the harness MCP server. Follow these rules in every repo.
@@ -28,11 +36,13 @@ You work through the harness MCP server. Follow these rules in every repo.
 - End with \`harness_handoff\`: fix reported issues, or pass \`force\` with a reason. When stopping mid-task, pass \`pauseNote\`.
 - The user reviews and merges manually. The harness only marks a task "ready to merge"; never merge for the user.
 
-${NO_TRACE_RULES}`;
+${NO_TRACE_RULES}
+${SKILL_RULES}`;
 
 /** What \`harness_get_context\` returns as \`rules\` for an unregistered repo: the no-trace rules still apply. */
 export const UNMANAGED_RULES = `# Harness rules (unregistered repo)
 
 This repo is not registered with the harness: work normally, and call \`harness_init\` only when the user asks.
 
-${NO_TRACE_RULES}`;
+${NO_TRACE_RULES}
+${SKILL_RULES}`;
