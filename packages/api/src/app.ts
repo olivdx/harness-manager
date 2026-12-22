@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 import { HarnessError, isAllowedHost, withDbErrors, type Harness } from "@harness/core";
 import { registerGlobalRoutes } from "./routes/global.js";
 import { registerRepoRoutes } from "./routes/repos.js";
+import { registerSkillRoutes, sendSkillError } from "./routes/skills.js";
 
 /** Drops the userinfo (user:password@) of any URL in a log line: connection strings never reach the log. */
 function redactUrls(text: string): string {
@@ -14,7 +15,7 @@ export interface BuildAppOptions {
   fastify?: FastifyServerOptions;
 }
 
-/** Read-only REST API over `harness.read`. Every route is GET. */
+/** REST API over the harness. Read routes are GET; the only write routes are `/skills/*`. */
 export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   // Fastify's logger stays off (no per-request lines); unexpected 500s are written to stderr below.
   const app = Fastify({ logger: false, ...opts.fastify });
@@ -29,6 +30,7 @@ export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Pr
     if (typeof e.statusCode === "number" && e.statusCode >= 400 && e.statusCode < 500) {
       return reply.code(e.statusCode).send({ error: "bad request" });
     }
+    if (sendSkillError(err, reply)) return reply;
     const mapped = await withDbErrors(() => Promise.reject(err)).catch((x: unknown) => x);
     if (mapped instanceof HarnessError && mapped.code === "DB_UNAVAILABLE") {
       // Expected while Postgres is down (the dashboard polls every 3 s): not logged.
@@ -41,5 +43,6 @@ export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Pr
 
   registerGlobalRoutes(app, harness);
   registerRepoRoutes(app, harness);
+  await registerSkillRoutes(app, harness);
   return app;
 }

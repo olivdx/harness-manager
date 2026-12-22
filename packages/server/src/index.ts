@@ -77,6 +77,10 @@ async function main(): Promise<void> {
   void harness.sessions.sweepAllDead().catch((e: unknown) => {
     console.error(`harness-server: startup session sweep skipped: ${message(e)}`);
   });
+  // Rebuilds ~/.harness/skills (or HARNESS_SKILLS_DIR) when the mirror is missing or a new machine restored the DB.
+  void harness.skills.syncMirror().catch((e: unknown) => {
+    console.error(`harness-server: startup skill mirror sync skipped: ${message(e)}`);
+  });
 }
 
 main().catch((e: unknown) => {
