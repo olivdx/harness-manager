@@ -15,6 +15,8 @@ packages it owns.
 | 04 | [API, web, Docker, docs](2026-12-21-central-harness-04-api-web-docker.md) | read model, REST API, live dashboard, final compose + Dockerfile + backup, README | 02 (03 for the docs task) |
 | 05 | [Host HTTP server](2026-12-21-central-harness-05-host-http-server.md) | one host process serving MCP (Streamable HTTP, `/mcp`) + API on 127.0.0.1:4000, Windows autostart, compose without `harness-api` (spec: [host HTTP server design](../specs/2026-12-21-harness-host-http-server-design.md)) | 04 |
 
+Rulings made while executing Plans 01–05 (decisions taken on the user's behalf, with their cost if wrong): [central-harness-rulings](2026-12-21-central-harness-rulings.md).
+
 ## Broken window (expected)
 
 Plan 01 replaces the Prisma schema, so the old `mcp`, `api` and `web` code stops
