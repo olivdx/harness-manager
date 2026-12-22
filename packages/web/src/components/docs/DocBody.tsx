@@ -1,11 +1,15 @@
 import { CodeBlock } from "./CodeBlock";
 import { Markdown, type FencedCode } from "./Markdown";
+import { MermaidDiagram } from "./MermaidDiagram";
 
-/** CodeBlock has no outer margin; give fenced code the same rhythm as the paragraphs around it. */
-function renderCode(code: FencedCode) {
+/**
+ * ```mermaid fences become diagrams, every other fence a CodeBlock. Neither has an outer margin, so
+ * give fenced code the same rhythm as the paragraphs around it.
+ */
+function renderCode({ code, lang }: FencedCode) {
   return (
     <div className="my-3">
-      <CodeBlock {...code} />
+      {lang?.toLowerCase() === "mermaid" ? <MermaidDiagram code={code} /> : <CodeBlock code={code} lang={lang} />}
     </div>
   );
 }
