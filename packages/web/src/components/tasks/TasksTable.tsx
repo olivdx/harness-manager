@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Circle, CircleCheck, CircleDot, CircleSlash, GitMerge, type LucideIcon } from "lucide-react";
@@ -11,6 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Flag } from "@/components/ui/Flag";
 import { StatusPill } from "@/components/ui/StatusPill";
+import { TaskDetailModal } from "./TaskDetailModal";
 
 export type TaskFilter = "all" | "merge";
 
@@ -31,7 +33,7 @@ function lastRunText(run: NonNullable<FeatureRow["lastRun"]>, now: number): stri
   return parts.join(" · ");
 }
 
-function columns(now: number): Array<Column<FeatureRow>> {
+function columns(now: number, onOpen: (row: FeatureRow) => void): Array<Column<FeatureRow>> {
   return [
     {
       key: "task",
@@ -47,7 +49,13 @@ function columns(now: number): Array<Column<FeatureRow>> {
             >
               <Icon strokeWidth={1.75} />
             </span>
-            <span className="shrink-0 font-medium text-fg">{r.key}</span>
+            <button
+              type="button"
+              onClick={() => onOpen(r)}
+              className="shrink-0 font-medium text-fg transition-colors hover:text-accent"
+            >
+              {r.key}
+            </button>
             <span className="min-w-0 truncate text-muted">{r.behavior}</span>
           </span>
         );
@@ -127,6 +135,7 @@ export function TasksTable({
 }) {
   const pathname = usePathname();
   const params = useSearchParams();
+  const [selected, setSelected] = useState<FeatureRow | null>(null);
 
   const term = q.trim().toLowerCase();
   const visible = rows.filter(
@@ -169,8 +178,9 @@ export function TasksTable({
         ))}
       </div>
       <div className="px-2.5 pb-2.5">
-        <DataTable columns={columns(now)} rows={visible} rowKey={(r) => r.id} empty={empty} />
+        <DataTable columns={columns(now, setSelected)} rows={visible} rowKey={(r) => r.id} empty={empty} />
       </div>
+      {selected ? <TaskDetailModal row={selected} now={now} onClose={() => setSelected(null)} /> : null}
     </Card>
   );
 }
