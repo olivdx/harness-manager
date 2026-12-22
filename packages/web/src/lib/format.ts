@@ -42,6 +42,14 @@ export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
+/** "160 B", "12 KB", "1.5 MB". */
+export function byteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Last segment of a path, `/` or `\` separated, ignoring a trailing separator: a worktree's folder name. */
 export function folderName(path: string): string {
   const parts = path.split(/[\\/]+/).filter(Boolean);

@@ -14,6 +14,7 @@ import {
   ListChecks,
   Scale,
   Settings,
+  Store,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { MonoLabel } from "@/components/ui/MonoLabel";
@@ -56,6 +57,7 @@ const GROUPS: Group[] = [
       { label: "Docs", icon: FileText, path: "/docs", repo: true },
       { label: "Decisions", icon: Scale, path: "/decisions", repo: true },
       { label: "Agents", icon: Bot, path: "/agents", repo: true },
+      { label: "Marketplace", icon: Store, path: "/marketplace" },
     ],
   },
   {
