@@ -17,7 +17,8 @@ export type ErrorCode =
   | "INVALID_STATE"
   | "NOT_FOUND"
   | "DB_UNAVAILABLE"
-  | "VALIDATION";
+  | "VALIDATION"
+  | "SOURCE_UNAVAILABLE";
 
 export interface HarnessErrorInit {
   code: ErrorCode;
