@@ -41,11 +41,15 @@ async function isFile(abs: string): Promise<boolean> {
   }
 }
 
-/** Regular files under `abs`, recursively, as POSIX paths relative to it; symlinks and specials are skipped. */
+/**
+ * Regular files under `abs`, recursively, as POSIX paths relative to it; symlinks, specials and `.git`
+ * (the checkout's own repository, when the skill is the repo root) are skipped.
+ */
 async function walk(abs: string, rel = ""): Promise<Array<{ path: string; abs: string; size: number }>> {
   const out: Array<{ path: string; abs: string; size: number }> = [];
   const names = (await fs.readdir(abs)).sort();
   for (const name of names) {
+    if (name === ".git") continue;
     const childAbs = path.join(abs, name);
     const childRel = joinPosix(rel, name);
     const st = await fs.lstat(childAbs);

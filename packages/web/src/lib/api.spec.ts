@@ -93,6 +93,22 @@ describe("api client", () => {
     }
   });
 
+  it("send waits long for slow Skill API writes, then says the server may still be finishing", async () => {
+    const { base, stop } = await serve(createServer(() => {})); // accepts, never writes
+    try {
+      const timeout = shortenTimeout(50);
+      const api = await loadApi(base);
+      const err = await api.send("POST", "/skills/install-all", {}).catch((e: unknown) => e);
+      expect(api.API_WRITE_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+      expect(timeout).toHaveBeenCalledWith(api.API_WRITE_TIMEOUT_MS);
+      expect(err).toBeInstanceOf(api.ApiUnreachableError);
+      expect((err as Error).message).toMatch(/still finishing/);
+      expect((err as Error).message).toMatch(/reload/i);
+    } finally {
+      await stop();
+    }
+  });
+
   it("a body that stalls past the timeout is ApiUnreachableError too, not a raw abort", async () => {
     const stall = createHttpServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
