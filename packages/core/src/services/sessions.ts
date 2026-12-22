@@ -135,8 +135,17 @@ export class SessionService {
   }
 
   async sweepDead(repoId: string, isAlive: (pid: number) => boolean = isPidAlive): Promise<number> {
+    return this.abandonDead({ repoId }, isAlive);
+  }
+
+  /** `sweepDead` across every repo: a host server's startup cleanup of sessions left by a killed process. */
+  async sweepAllDead(isAlive: (pid: number) => boolean = isPidAlive): Promise<number> {
+    return this.abandonDead({}, isAlive);
+  }
+
+  private async abandonDead(scope: { repoId?: string }, isAlive: (pid: number) => boolean): Promise<number> {
     const open = await this.deps.prisma.session.findMany({
-      where: { repoId, status: "open", pid: { not: this.deps.pid } },
+      where: { ...scope, status: "open", pid: { not: this.deps.pid } },
       select: { id: true, pid: true },
     });
     const dead = open.filter((s) => !isAlive(s.pid)).map((s) => s.id);

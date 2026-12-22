@@ -303,6 +303,33 @@ describe("SessionService", () => {
     await mine.openOrReuse(repo, wInfo);
     expect(await mine.sweepDead(repo.id, () => false)).toBe(0);
   });
+
+  it("sweepAllDead abandons dead other-pid open sessions in every repo; live pids, own pid and closed sessions stay", async () => {
+    const a = await setup("sw-a");
+    const b = await setup("sw-b");
+    const deadA = new SessionService(deps({ pid: 987011 }));
+    const aliveB = new SessionService(deps({ pid: 987012 }));
+    const deadB = new SessionService(deps({ pid: 987013 }));
+    await deadA.openOrReuse(a.repo, a.info);
+    await aliveB.openOrReuse(b.repo, b.info);
+    const wt = await b.g.worktree("sw-b2");
+    const wInfo = (await new RepoService(deps()).require(wt)).info;
+    await deadB.openOrReuse(b.repo, wInfo);
+
+    const mine = new SessionService(deps());
+    const own = await mine.openOrReuse(a.repo, (await new RepoService(deps()).require(await a.g.worktree("sw-a2"))).info);
+
+    // Only this test's two dead pids are "dead": rows of other tests in the shared schema stay out of it.
+    const isAlive = (pid: number) => pid !== 987011 && pid !== 987013;
+    expect(await mine.sweepAllDead(isAlive)).toBe(2);
+    const status = async (repoId: string, pid: number) =>
+      (await db.prisma.session.findFirstOrThrow({ where: { repoId, pid } })).status;
+    expect(await status(a.repo.id, 987011)).toBe("abandoned");
+    expect(await status(b.repo.id, 987013)).toBe("abandoned");
+    expect(await status(b.repo.id, 987012)).toBe("open");
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id: own.session.id } })).status).toBe("open");
+    expect(await mine.sweepAllDead(isAlive)).toBe(0);
+  });
 });
 
 describe("recordEvent", () => {
