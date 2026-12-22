@@ -123,6 +123,7 @@ describe("skill rules", () => {
       expect(rules).toContain("## Skills");
       expect(rules).toContain("harness_get_skill_file");
       expect(rules).toContain("superpowers:brainstorming");
+      expect(rules).toContain("an agent role's instructions");
     }
   });
 });
