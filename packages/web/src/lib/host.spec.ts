@@ -11,7 +11,6 @@ describe("isAllowedHost", () => {
     "[::1]",
     "[::1]:3000",
     "::1",
-    "harness-api:4000",
   ])("allows %s", (host) => {
     expect(isAllowedHost(host)).toBe(true);
   });
@@ -22,6 +21,7 @@ describe("isAllowedHost", () => {
     "127.0.0.1.evil.example",
     "localhost.evil.example:3000",
     "harness-web:3000",
+    "harness-api:4000",
     "[::2]:3000",
     "[::1]x",
     "localhost:abc",

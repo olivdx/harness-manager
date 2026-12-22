@@ -12,6 +12,7 @@
 prisma/dev.db
 prisma/*.db
 backups/
+logs/
 
 # Working notes
 .superpowers/

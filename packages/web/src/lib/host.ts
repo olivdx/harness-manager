@@ -1,9 +1,9 @@
 /**
- * Hostnames the dashboard answers to, on any port (the same list as the API's). Anything else is
+ * Hostnames the dashboard answers to, on any port (loopback names only, like the host server's API). Anything else is
  * refused in src/proxy.ts, so a DNS-rebinding page (a foreign name that resolves to 127.0.0.1)
  * cannot read the dashboard, which shows run output.
  */
-const ALLOWED_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "harness-api"]);
+const ALLOWED_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
 
 /** The hostname of a Host header (`name`, `name:port`, `[v6]`, `[v6]:port`, bare `::1`), lowercased; null when malformed. */
 function hostnameOf(host: string): string | null {
