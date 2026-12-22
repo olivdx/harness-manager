@@ -303,6 +303,55 @@ export async function get<T>(path: string): Promise<T> {
   }
 }
 
+async function errorParts(res: Response): Promise<{ error: string; fix?: string }> {
+  try {
+    const body: unknown = await res.json();
+    if (typeof body === "object" && body !== null) {
+      const error = (body as { error?: unknown }).error;
+      const fix = (body as { fix?: unknown }).fix;
+      if (typeof error === "string" && error.length > 0) {
+        return typeof fix === "string" && fix.length > 0 ? { error, fix } : { error };
+      }
+    }
+  } catch {
+    // not JSON; fall through
+  }
+  return { error: `HTTP ${res.status}` };
+}
+
+/**
+ * POST or DELETE against the Skill API. Same timeout and error classes as `get`.
+ * A 204 response yields null.
+ */
+export async function send<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T | null> {
+  const url = `${apiBase()}${path}`;
+  const signal = AbortSignal.timeout(API_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      cache: "no-store",
+      signal,
+      headers: method === "POST" ? { "content-type": "application/json" } : undefined,
+      body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+    });
+  } catch (cause) {
+    throw new ApiUnreachableError(url, { cause });
+  }
+  if (!res.ok) {
+    const parts = await errorParts(res);
+    const message = parts.fix ? `${parts.error} ${parts.fix}` : parts.error;
+    throw new ApiError(res.status, url, message);
+  }
+  if (res.status === 204) return null;
+  try {
+    return (await res.json()) as T;
+  } catch (cause) {
+    if (signal.aborted) throw new ApiUnreachableError(url, { cause });
+    throw cause;
+  }
+}
+
 /** Like `get`, but a 404 means "no such item" and yields null. */
 async function getOrNull<T>(path: string): Promise<T | null> {
   try {
@@ -329,3 +378,70 @@ export const sessions = (id: string) => get<Session[]>(`/repos/${seg(id)}/sessio
 export const session = (id: string) => getOrNull<SessionDetail>(`/sessions/${seg(id)}`);
 export const run = (id: string) => getOrNull<RunDetail>(`/runs/${seg(id)}`);
 export const featureTimeline = (featureId: string) => get<TimelineEntry[]>(`/features/${seg(featureId)}/timeline`);
+
+export interface CatalogFile {
+  path: string;
+  size: number;
+}
+
+export interface CatalogWarning {
+  dir: string;
+  reason: string;
+}
+
+export interface InstalledState {
+  key: string;
+  treeSha: string;
+  updateAvailable: boolean;
+}
+
+export interface SkillEntrySummary {
+  dir: string;
+  name: string;
+  description: string;
+  files: CatalogFile[];
+  totalSize: number;
+  treeSha: string;
+  tooLarge: boolean;
+  installed: InstalledState | null;
+  goneUpstream?: boolean;
+}
+
+/** Catalog entry with SKILL.md body, as GET /skills/sources/:id/entry returns it. */
+export interface SkillEntry extends SkillEntrySummary {
+  body: string;
+}
+
+/** SourceView with dates as ISO strings. */
+export interface SkillSource {
+  id: string;
+  name: string;
+  url: string;
+  owner: string;
+  repo: string;
+  ref: string;
+  path: string;
+  catalogCommit: string | null;
+  fetchedAt: IsoDate | null;
+  warnings: CatalogWarning[];
+  entries: SkillEntrySummary[];
+}
+
+export interface InstalledSkillSummary {
+  key: string;
+  name: string;
+  description: string;
+  sourceId: string;
+  sourceName: string;
+  commitSha: string;
+  treeSha: string;
+  installedAt: IsoDate;
+  updatedAt: IsoDate;
+  updateAvailable: boolean;
+  goneUpstream: boolean;
+}
+
+export const skillSources = () => get<SkillSource[]>("/skills/sources");
+export const skillEntry = (sourceId: string, dir: string) =>
+  get<SkillEntry>(`/skills/sources/${seg(sourceId)}/entry?dir=${seg(dir)}`);
+export const installedSkills = () => get<InstalledSkillSummary[]>("/skills");

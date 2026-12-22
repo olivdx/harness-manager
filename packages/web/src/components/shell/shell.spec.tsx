@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SidebarNav } from "./SidebarNav";
 import { SearchBox } from "./SearchBox";
@@ -79,6 +79,20 @@ describe("SidebarNav", () => {
     expect(help).toHaveAttribute("href", "https://github.com/scriptkid23/harness-manager#readme");
     expect(help).toHaveAttribute("target", "_blank");
     expect(help).toHaveAttribute("rel", "noreferrer");
+  });
+
+  it("enables Marketplace without an active repo and places it under Knowledge", () => {
+    render(<SidebarNav />);
+    const marketplace = screen.getByRole("link", { name: "Marketplace" });
+    expect(marketplace).toHaveAttribute("href", "/marketplace");
+    expect(marketplace).not.toHaveAttribute("aria-disabled");
+    const knowledge = screen.getByText("Knowledge");
+    const group = knowledge.parentElement!;
+    expect(within(group).getByRole("link", { name: "Marketplace" })).toBe(marketplace);
+    const labels = within(group)
+      .getAllByRole("link")
+      .map((el) => el.textContent);
+    expect(labels.at(-1)).toBe("Marketplace");
   });
 });
 
