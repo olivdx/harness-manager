@@ -8,6 +8,13 @@ export interface Column<T> {
   render(row: T): ReactNode;
   /** Clip to one line with an ellipsis; the cell's full text goes in its `title`. */
   truncate?: boolean;
+  /** When set with `onSort`, the header toggles sorting by this key. */
+  sortKey?: string;
+}
+
+export interface TableSort {
+  key: string;
+  desc: boolean;
 }
 
 /** Plain text of a rendered cell, for the hover title of a truncated cell. */
@@ -32,11 +39,15 @@ export function DataTable<T>({
   rows,
   empty,
   rowKey,
+  sort,
+  onSort,
 }: {
   columns: Array<Column<T>>;
   rows: T[];
   empty: ReactNode;
   rowKey?: (row: T) => string;
+  sort?: TableSort;
+  onSort?: (key: string) => void;
 }) {
   const right = (c: Column<T>) => c.align === "right";
   return (
@@ -53,7 +64,24 @@ export function DataTable<T>({
                 right(c) ? "text-right" : "text-left",
               )}
             >
-              {c.header}
+              {c.sortKey && onSort ? (
+                <button
+                  type="button"
+                  onClick={() => onSort(c.sortKey!)}
+                  className={cn(
+                    "inline-flex items-center gap-1 transition-colors hover:text-fg",
+                    sort?.key === c.sortKey && "text-fg",
+                  )}
+                >
+                  {c.header}
+                  {sort?.key === c.sortKey ? <span aria-hidden>{sort.desc ? "\u2193" : "\u2191"}</span> : null}
+                  <span className="sr-only">
+                    {sort?.key === c.sortKey ? (sort.desc ? ", sorted newest first" : ", sorted oldest first") : ", sort"}
+                  </span>
+                </button>
+              ) : (
+                c.header
+              )}
             </th>
           ))}
         </tr>

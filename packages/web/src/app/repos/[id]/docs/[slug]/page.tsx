@@ -31,6 +31,7 @@ export default async function DocPage({ params }: { params: Promise<{ id: string
               label: "Tasks",
               value: keys.length ? <span className="font-medium">{keys.join(", ")}</span> : <span className="text-muted">—</span>,
             },
+            { label: "Created", value: <span title={d.createdAt}>{relativeTime(d.createdAt)}</span> },
             { label: "Updated", value: <span title={d.updatedAt}>{relativeTime(d.updatedAt)}</span> },
           ]}
         />

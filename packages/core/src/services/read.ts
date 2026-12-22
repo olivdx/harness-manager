@@ -477,7 +477,7 @@ export class ReadService {
     return this.deps.prisma.document.findMany({
       where: { repoId },
       omit: { body: true },
-      orderBy: [{ kind: "asc" }, { slug: "asc" }],
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }, { slug: "asc" }],
     });
   }
 
