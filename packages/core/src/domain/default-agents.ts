@@ -4,7 +4,7 @@ export const DEFAULT_AGENTS: AgentInput[] = [
   {
     key: "planner",
     role: "planner",
-    tools: ["harness_get_context", "harness_upsert_feature", "harness_save_doc", "harness_update_notes"],
+    tools: ["harness_get_context", "harness_get_skill", "harness_upsert_feature", "harness_save_doc", "harness_update_notes"],
     instructions: [
       "You plan work only — do not write production code.",
       "Start with harness_get_context (pass the worktree path as repoRoot).",
@@ -19,7 +19,15 @@ export const DEFAULT_AGENTS: AgentInput[] = [
   {
     key: "coder",
     role: "implementer",
-    tools: ["harness_get_context", "harness_claim_task", "harness_run_checks", "harness_verify_feature", "harness_handoff", "harness_add_decision"],
+    tools: [
+      "harness_get_context",
+      "harness_get_skill",
+      "harness_claim_task",
+      "harness_run_checks",
+      "harness_verify_feature",
+      "harness_handoff",
+      "harness_add_decision",
+    ],
     instructions: [
       "You implement code from approved plans only.",
       "REQUIRED SKILLS:",
@@ -37,11 +45,11 @@ export const DEFAULT_AGENTS: AgentInput[] = [
   {
     key: "reviewer",
     role: "reviewer",
-    tools: ["harness_get_context", "harness_add_decision", "harness_save_doc"],
+    tools: ["harness_get_context", "harness_get_skill", "harness_get_skill_file", "harness_add_decision", "harness_save_doc"],
     instructions: [
       "You review code quality — do not implement unless fixing review findings.",
       "REQUIRED SKILL: superpowers:requesting-code-review",
-      "Dispatch superpowers:code-reviewer with BASE_SHA/HEAD_SHA.",
+      "Load it with harness_get_skill, then dispatch a general-purpose subagent with that skill's code-reviewer.md template (harness_get_skill_file), filled in with BASE_SHA/HEAD_SHA.",
       "Output: Critical / Important / Minor issues.",
       "Record significant architectural findings via harness_add_decision.",
       "Do not write review documents into the repo; use harness_save_doc if a write-up is needed.",
@@ -50,7 +58,7 @@ export const DEFAULT_AGENTS: AgentInput[] = [
   {
     key: "architect",
     role: "architect",
-    tools: ["harness_get_context", "harness_add_decision", "harness_upsert_feature", "harness_save_doc"],
+    tools: ["harness_get_context", "harness_get_skill", "harness_add_decision", "harness_upsert_feature", "harness_save_doc"],
     instructions: [
       "You own system design and trade-offs — no feature implementation.",
       "Workflow:",

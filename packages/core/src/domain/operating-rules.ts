@@ -11,7 +11,7 @@ export const NO_TRACE_RULES = `## Keep the repo free of AI traces
 export const SKILL_RULES = `## Skills
 - \`harness_get_context\` lists the installed skills (\`skills\`: name and description). When a skill's description matches what you are doing, call \`harness_get_skill\` with its name and follow it.
 - A listed skill always comes from the harness: use \`harness_get_skill\` even when your client has a skill with the same name (for example \`superpowers:brainstorming\`).
-- When a skill names another skill as \`source:name\`, load that one with \`harness_get_skill\` too.
+- Wherever a skill is named as \`source:name\` (in another skill, an agent role's instructions or a doc), load it with \`harness_get_skill\`.
 - A skill's supporting files are in its \`baseDir\` on this machine: read them with \`harness_get_skill_file\` or from disk, and run its scripts from there. Never copy skill files into the repo.
 `;
 

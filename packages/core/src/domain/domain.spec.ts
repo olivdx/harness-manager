@@ -139,6 +139,20 @@ describe("DEFAULT_AGENTS", () => {
       expect(a.tools).toBeDefined();
     }
   });
+
+  it("every role that names a skill lists harness_get_skill, which loads it", () => {
+    for (const a of DEFAULT_AGENTS) {
+      if (/\bsuperpowers:[a-z-]+/.test(a.instructions)) expect(a.tools, a.key).toContain("harness_get_skill");
+    }
+  });
+
+  it("reviewer dispatches a general-purpose subagent with requesting-code-review's template, not a missing skill", () => {
+    const reviewer = DEFAULT_AGENTS.find((a) => a.key === "reviewer")!;
+    expect(reviewer.instructions).not.toContain("superpowers:code-reviewer");
+    expect(reviewer.instructions).toContain("general-purpose subagent");
+    expect(reviewer.instructions).toContain("code-reviewer.md");
+    expect(reviewer.tools).toContain("harness_get_skill_file");
+  });
 });
 
 const KNOWN_TOOLS = new Set<string>(HARNESS_TOOL_NAMES);
