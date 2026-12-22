@@ -4,7 +4,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HEALTH_URL, runServerCommand, type ServerCommand } from "./lib/server-task.js";
+import { config as loadEnv } from "dotenv";
+import { healthUrl, portFromEnv, runServerCommand, type ServerCommand } from "./lib/server-task.js";
 
 const cmd = process.argv[2];
 if (cmd !== "install" && cmd !== "uninstall" && cmd !== "restart" && cmd !== "status") {
@@ -15,6 +16,16 @@ if (cmd !== "install" && cmd !== "uninstall" && cmd !== "restart" && cmd !== "st
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bundlePath = resolve(root, "packages/server/dist/harness-server.mjs");
 const logPath = resolve(root, "logs/harness-server.log");
+
+// Same source as the server: <install>/.env, existing variables win, then HARNESS_SERVER_PORT.
+loadEnv({ path: resolve(root, ".env"), override: false, quiet: true });
+let url: string;
+try {
+  url = healthUrl(portFromEnv(process.env.HARNESS_SERVER_PORT));
+} catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(1);
+}
 
 const code = await runServerCommand(cmd as ServerCommand, {
   platform: process.platform,
@@ -32,9 +43,10 @@ const code = await runServerCommand(cmd as ServerCommand, {
       child.on("exit", (c) => res(c ?? 1));
     }),
   fetchHealth: async () => {
-    const r = await fetch(`${HEALTH_URL}/health`, { signal: AbortSignal.timeout(3000) });
+    const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(3000) });
     return r.json();
   },
+  healthUrl: url,
   log: (m) => console.log(m),
   error: (m) => console.error(m),
   paths: {
