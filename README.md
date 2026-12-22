@@ -63,20 +63,28 @@ The harness server runs **on the host**, not in Docker. It listens on `127.0.0.1
 | Command | What it does |
 | --- | --- |
 | `pnpm server` | Run the server in the foreground (any OS; stop it with Ctrl+C) |
-| `pnpm server:install` | Windows: register the Scheduled Task `HarnessServer` (starts at logon, runs hidden, restarts every minute if it fails) and start it |
+| `pnpm server:install` | Windows: register the Scheduled Task `HarnessServer` (starts at logon, runs hidden; the launcher restarts the server 60 s after it exits with an error) and start it, then wait up to 15 s for `/health` |
 | `pnpm server:status` | Print the server's `/health` answer, or fail if it is not reachable (any OS) |
 | `pnpm server:restart` | Stop and start the server. Needed after changing PATH, the toolchain or `.env`, or after pulling new code (then run `pnpm build` first) |
 | `pnpm server:uninstall` | Remove the Scheduled Task and stop the server |
 
-`server:install`, `server:restart` and `server:uninstall` are Windows-only. On other systems, run `pnpm server` under your own service manager.
+`server:install`, `server:restart` and `server:uninstall` are Windows-only. On other systems, run `pnpm server` under your own service manager. `server:install` and `server:restart` print that the server is running, or fail with `did not come up within 15 s`.
 
-Log file: `logs/harness-server.log` (rotated at 5 MB). When you run `pnpm server` by hand, output goes to the terminal.
+Things to know about the Windows task:
+
+- **Elevation.** If `pnpm server:install` prints "Access is denied", run it from an elevated terminal. The task still runs as you, with limited rights.
+- **Node path.** `server:install` records the absolute path of the `node.exe` that ran it. After you move or upgrade Node (nvm, fnm, volta), run `server:install` again; `server:restart` is not enough.
+- **PATH.** The server sees the environment from your logon, not PATH entries added in a shell profile. A check command that relies on a profile-only tool can fail under the server although it works in your terminal.
+- **Restart on failure.** The launcher (`scripts/server/harness-server.vbs`) writes a line to the log and starts the server again 60 s after it exits with an error. An exit with code 0 (a normal stop) ends it. To see this once: end the `node.exe` of the server by its PID in Task Manager (the PID is in the "listening" line of the log, or in the Details tab with the command line column), then watch `logs/harness-server.log` and `pnpm server:status` for about a minute. Task Scheduler's own restart setting only covers a task that fails to launch.
+- **Port range.** Windows can reserve ranges of ports (Hyper-V, WSL2). If the server cannot use its port, see Troubleshooting.
+
+Log file: `logs/harness-server.log`, every line with an ISO timestamp. At 5 MB it is renamed to `logs/harness-server.log.1` (one old file is kept, replacing the previous one). When you run `pnpm server` by hand, output goes to the terminal.
 
 Configuration is read from `<install dir>/.env`, found from the location of the bundle file (not from the current directory). Variables:
 
 - `HARNESS_DATABASE_URL` — Postgres connection string (the default points at `localhost:5434`)
-- `HARNESS_SERVER_PORT` — optional, port of the server (default `4000`)
-- `HARNESS_MCP_IDLE_MINUTES` — optional, close an MCP session after this many idle minutes (default `120`)
+- `HARNESS_SERVER_PORT` — optional, port of the server (default `4000`). If you change it, also change the client URLs and `HARNESS_API_BASE` in `docker-compose.yml` (the dashboard container's target), then `docker compose up -d`. `pnpm server:status` and the health check of `server:install` read it from `.env`
+- `HARNESS_MCP_IDLE_MINUTES` — optional, close an MCP session after this many idle minutes (default `120`). A client that closes without ending its session can show as a live agent until then. Sessions of a server that was killed (reboot, `server:restart`) are cleaned when the next server starts
 - `HARNESS_MAX_PARALLEL_RUNS` — optional, cap on concurrent verify/check runs
 
 The server accepts only the Host names `127.0.0.1`, `localhost`, `::1` and `host.docker.internal`, and rejects a foreign `Origin` on `/mcp` with 403.
@@ -90,6 +98,8 @@ Configure the MCP server at user level so managed repos stay clean. The server m
 ```bash
 claude mcp add --transport http --scope user harness http://127.0.0.1:4000/mcp
 ```
+
+Switching from the stdio setup? The old entry has the same name, so remove it first: `claude mcp remove harness -s user`, then run the command above. In Cursor, replace the `command`/`args` entry of `harness` with `{"url": "http://127.0.0.1:4000/mcp"}` (see below). If your checkout still has the old `harness-api` container, run `docker compose up -d --build --remove-orphans`; otherwise it keeps port 4000 and the server cannot start.
 
 **Cursor** — `~/.cursor/mcp.json` (Windows: `%USERPROFILE%\.cursor\mcp.json`):
 
@@ -255,7 +265,9 @@ Packages: `packages/core` (domain logic), `packages/mcp` (MCP tools and prompts,
 | --- | --- |
 | Tools fail with a database error | Postgres is down. Run `docker compose up -d` and check `docker compose ps` (`harness-postgres` on 127.0.0.1:5434). `/health` reports `db:false` meanwhile. |
 | MCP client reports a connection error, or the dashboard shows no data | The host server is down. Run `pnpm server:status`, then `pnpm server:restart`. Check `logs/harness-server.log`. |
-| Port 4000 is busy | The server exits with a clear message in the log, and the Scheduled Task retries every minute. Free the port (or set `HARNESS_SERVER_PORT` in `.env`, then update the client URLs and the web container's target), then `pnpm server:restart`. |
+| Port 4000 is busy | The server exits with a clear message in the log, and the launcher retries after 60 s. Free the port (or set `HARNESS_SERVER_PORT` in `.env`, then update the client URLs and `HARNESS_API_BASE` in `docker-compose.yml`), then `pnpm server:restart`. |
+| Port 4000 is reserved by Windows | The log says the port "is not allowed (EACCES)". List the reserved ranges with `netsh int ipv4 show excludedportrange protocol=tcp`; if 4000 is inside one, choose a port outside every range with `HARNESS_SERVER_PORT` (and update the client URLs and `HARNESS_API_BASE`), then `pnpm server:restart`. |
+| `pnpm server:install` says "Access is denied" | Run it from an elevated terminal. |
 | The dashboard cannot load, or Docker commands fail | Docker Desktop is not started. Start it, then `docker compose up -d`. The server itself does not need Docker, but Postgres does. |
 | Server still uses an old toolchain, PATH or `.env` | Run `pnpm server:restart`. |
 | MCP (stdio fallback) shows `Connection closed` on Windows | The client could not spawn the server. Use `node` / the full `node.exe` path with the absolute bundle path; never `pnpm exec` or `npx`. Rebuild the bundle if missing. |

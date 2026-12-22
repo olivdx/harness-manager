@@ -65,9 +65,10 @@ Spike (2026-12-21): container gọi `http://host.docker.internal:4011` tới ti�
 ### 4.4 Tự chạy khi đăng nhập (Windows)
 - `pnpm server:install` tạo Scheduled Task `HarnessServer`:
   - chạy dưới user hiện tại, khi đăng nhập;
-  - khởi động lại khi lỗi, mỗi 1 phút;
+  - chạy ở mức ưu tiên 4 (bình thường), để các lệnh verify/check không bị hạ xuống mức dưới bình thường;
+  - cài đặt khai báo restart của Task Scheduler (mỗi 1 phút), nhưng chỉ có tác dụng khi việc khởi chạy task thất bại; nó không khởi động lại một chương trình đã chạy rồi thoát với mã lỗi;
   - không giới hạn thời gian chạy.
-- Task gọi `wscript.exe <thư mục cài>\scripts\server\harness-server.vbs`. File VBS chạy `node <bundle>` ở cửa sổ ẩn và chờ nó thoát, để mã thoát truyền về task. Có thêm các lệnh:
+- Task gọi `wscript.exe <thư mục cài>\scripts\server\harness-server.vbs`. File VBS chạy `node <bundle>` ở cửa sổ ẩn trong một vòng lặp và chờ nó thoát: mã thoát 0 (tắt êm) thì VBS kết thúc với 0; mã khác 0 thì VBS ghi một dòng vào log, chờ 60 giây rồi chạy lại server. Đây là cơ chế tự khởi động lại khi lỗi. Sau `server:install` và `server:restart`, lệnh chờ tối đa 15 giây cho `/health` trả lời và báo kết quả. Có thêm các lệnh:
   - `pnpm server:uninstall`
   - `pnpm server:restart` (End + Run)
   - `pnpm server:status` (gọi `/health`)
@@ -88,7 +89,7 @@ Spike (2026-12-21): container gọi `http://host.docker.internal:4011` tới ti�
 ## 5. Xử lý lỗi
 - Server tắt: client nhận lỗi kết nối. README hướng dẫn `pnpm server:status` và `pnpm server:restart`.
 - Postgres tắt: như hiện nay (lỗi DB có ERROR/WHY/FIX, `/health` báo `db:false`).
-- Cổng 4000 bận: server thoát với thông báo rõ trong log. Task Scheduler thử lại mỗi phút.
+- Cổng 4000 bận: server thoát với thông báo rõ trong log. Launcher VBS chạy lại server sau 60 giây kể từ lần thoát lỗi (Task Scheduler không làm việc này, restart của nó chỉ áp dụng khi khởi chạy thất bại). Nếu cổng nằm trong dải Windows dành riêng (EACCES), thông báo nêu lệnh `netsh int ipv4 show excludedportrange protocol=tcp`.
 
 ## 6. Kiểm thử
 - MCP HTTP end-to-end bằng `StreamableHTTPClientTransport` của SDK, với server trong tiến trình test ở cổng ngẫu nhiên:
