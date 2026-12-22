@@ -1,6 +1,6 @@
 import http from "node:http";
 import net from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHarness, HARNESS_TOOL_NAMES } from "@harness/core";
@@ -165,6 +165,25 @@ describe("startServer", () => {
     await harness.shutdown();
     expect(err).toBeInstanceOf(HarnessServerError);
     expect((err as Error).message).toBe(`port ${port} on 127.0.0.1 is already in use`);
+  });
+
+  it("port in an excluded range (EACCES): rejects with a one-line HarnessServerError naming the port and the netsh check", async () => {
+    // A real EACCES needs a Windows excluded port range: simulate the listen error instead.
+    const spy = vi.spyOn(net.Server.prototype, "listen").mockImplementationOnce(function (this: net.Server) {
+      process.nextTick(() =>
+        this.emit("error", Object.assign(new Error("listen EACCES: permission denied 127.0.0.1:4000"), { code: "EACCES" })),
+      );
+      return this;
+    });
+    const harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
+    const err = await startServer({ harness, port: 4000, mcp: { sweepIntervalMs: 0 } }).catch((e: unknown) => e);
+    spy.mockRestore();
+    await harness.shutdown();
+    expect(err).toBeInstanceOf(HarnessServerError);
+    const msg = (err as Error).message;
+    expect(msg).toContain("port 4000 on 127.0.0.1");
+    expect(msg).toContain("netsh int ipv4 show excludedportrange protocol=tcp");
+    expect(msg).not.toContain("\n");
   });
 
   it("close() abandons sessions and stops listening", async () => {

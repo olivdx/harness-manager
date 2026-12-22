@@ -73,6 +73,10 @@ async function main(): Promise<void> {
   void harness.runs.sweepOrphans().catch((e: unknown) => {
     console.error(`harness-server: startup orphan sweep skipped: ${message(e)}`);
   });
+  // Sessions of an earlier server process (killed: Windows gives it no shutdown) would show as live agents.
+  void harness.sessions.sweepAllDead().catch((e: unknown) => {
+    console.error(`harness-server: startup session sweep skipped: ${message(e)}`);
+  });
 }
 
 main().catch((e: unknown) => {

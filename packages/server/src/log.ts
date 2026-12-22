@@ -20,12 +20,28 @@ function toBuffer(chunk: unknown, encoding: unknown): Buffer {
 /**
  * Tees everything written to `process.stderr` into `file` (the hidden server has no console).
  * Before a write that would take the file past `maxBytes`, the file is renamed to `file.1`
- * (replacing an older copy) and a new file is started. Returns a function that detaches the tee.
+ * (replacing an older copy) and a new file is started. Every line in the file starts with an ISO
+ * timestamp (stderr itself is unchanged); a chunk may hold several lines or end mid-line, and the rest
+ * of a line continues without a second stamp. Returns a function that detaches the tee.
  */
-export function attachLogFile(file: string, maxBytes = DEFAULT_MAX_BYTES): () => void {
+export function attachLogFile(file: string, maxBytes = DEFAULT_MAX_BYTES, now: () => Date = () => new Date()): () => void {
   mkdirSync(path.dirname(file), { recursive: true });
   let size = sizeOf(file);
   const original = process.stderr.write;
+  let atLineStart = true;
+
+  /** Stamps the start of every line in `text`; remembers whether the chunk ended on a newline. */
+  function stamp(text: string): string {
+    if (text.length === 0) return text;
+    const prefix = `${now().toISOString()} `;
+    let out = "";
+    for (const part of text.split(/(?<=\n)/)) {
+      if (atLineStart) out += prefix;
+      out += part;
+      atLineStart = part.endsWith("\n");
+    }
+    return out;
+  }
 
   function append(data: Buffer): void {
     if (size > 0 && size + data.length > maxBytes) {
@@ -43,7 +59,7 @@ export function attachLogFile(file: string, maxBytes = DEFAULT_MAX_BYTES): () =>
 
   const tee = function (...args: unknown[]): boolean {
     try {
-      append(toBuffer(args[0], args[1]));
+      append(Buffer.from(stamp(toBuffer(args[0], args[1]).toString("utf8")), "utf8"));
     } catch {
       // The log file must never break stderr itself.
     }

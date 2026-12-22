@@ -80,6 +80,11 @@ export async function startServer(opts: StartOptions): Promise<StartedServer> {
     if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") {
       throw new HarnessServerError(`port ${port} on ${host} is already in use`);
     }
+    if ((e as NodeJS.ErrnoException).code === "EACCES") {
+      throw new HarnessServerError(
+        `port ${port} on ${host} is not allowed (EACCES): Windows may have reserved it; check "netsh int ipv4 show excludedportrange protocol=tcp" or set HARNESS_SERVER_PORT`,
+      );
+    }
     throw e;
   }
 
