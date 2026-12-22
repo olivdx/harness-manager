@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { doc, stringList } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { isApiProblem, load } from "@/lib/load";
+import { DocBody } from "@/components/docs/DocBody";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Card } from "@/components/ui/Card";
 import { Facts } from "@/components/ui/Facts";
@@ -10,7 +11,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 
 export const dynamic = "force-dynamic";
 
-/** One doc: kind, trigger, linked tasks, then its markdown shown as preformatted text. */
+/** One doc: kind, trigger, linked tasks, then its body rendered as Markdown. */
 export default async function DocPage({ params }: { params: Promise<{ id: string; slug: string }> }) {
   const { id, slug } = await params;
   const loaded = await load(doc(id, slug));
@@ -35,11 +36,7 @@ export default async function DocPage({ params }: { params: Promise<{ id: string
         />
       </Card>
       <Card className="p-5">
-        {d.body.trim() ? (
-          <pre className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-6 text-fg/90">{d.body}</pre>
-        ) : (
-          <p className="text-[13px] text-muted">This doc is empty.</p>
-        )}
+        <DocBody body={d.body} />
       </Card>
     </div>
   );
