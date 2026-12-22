@@ -42,6 +42,10 @@ export { DEFAULT_AGENTS } from "./domain/default-agents.js";
 export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_PATTERNS } from "./domain/scan.js";
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";
 export { isAllowedHost, isAllowedOrigin } from "./net/hosts.js";
+export * from "./skills/types.js";
+export { githubRemote, parseGithubUrl, splitRef, type ParsedGithubUrl } from "./skills/url.js";
+export { GitSkillFetcher, type Checkout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
+export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";
 export type {
   Repo,
   Feature,
