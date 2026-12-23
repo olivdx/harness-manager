@@ -59,7 +59,7 @@ async function main(): Promise<number> {
         body: JSON.stringify(e),
       });
     },
-    log: (line) => console.log(line),
+    log: (line) => void process.stdout.write(`${line}\n`),
   });
 }
 
