@@ -57,7 +57,8 @@ enum EventKind {
 
 model Repo {
   id              String     @id @default(cuid())
-  rootCommit      String     @unique // repo key
+  projectKey      String     @unique // repo identity, see packages/core/src/git/project-key.ts
+  rootCommit      String
   name            String
   localPath       String // main checkout, display only
   remoteUrl       String?
@@ -80,6 +81,8 @@ model Repo {
   documents        Document[]
   sessions         Session[]
   verificationRuns VerificationRun[]
+
+  @@index([rootCommit])
 }
 
 // Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:

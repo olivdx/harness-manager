@@ -83,7 +83,7 @@ export async function inspectWorktree(repoRoot: string): Promise<WorktreeInfo> {
       throw new HarnessError({
         code: "NO_COMMITS",
         error: `The repository at "${top}" has no commits yet.`,
-        why: "The repo key is the oldest root commit, which does not exist until the first commit is made.",
+        why: "The harness records commits and the oldest root commit, which do not exist until the first commit is made.",
         fix: "Make a first commit (`git add -A && git commit -m \"initial commit\"`), then retry.",
       });
     }

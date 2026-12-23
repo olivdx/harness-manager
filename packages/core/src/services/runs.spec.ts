@@ -20,7 +20,7 @@ async function newRepo(): Promise<{ repo: Repo; git: GitFixture }> {
   const git = await createGitRepo();
   fixtures.push(git);
   const repo = await db.prisma.repo.create({
-    data: { rootCommit: randomUUID(), name: "r", localPath: git.dir },
+    data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: "r", localPath: git.dir },
   });
   return { repo, git };
 }

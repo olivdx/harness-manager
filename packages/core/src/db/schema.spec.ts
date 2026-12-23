@@ -9,7 +9,7 @@ afterAll(async () => {
   await db.dispose();
 });
 
-const repoData = (rootCommit: string) => ({ rootCommit, name: `repo-${rootCommit}`, localPath: `d:/r/${rootCommit}` });
+const repoData = (rootCommit: string) => ({ projectKey: rootCommit, rootCommit, name: `repo-${rootCommit}`, localPath: `d:/r/${rootCommit}` });
 const sessionData = (repoId: string, worktreePath: string) => ({
   repoId,
   worktreePath,

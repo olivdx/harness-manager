@@ -142,6 +142,14 @@ claude mcp add --scope user harness -- node <path>/packages/mcp/dist/harness-mcp
 
 Do **not** use `pnpm exec` or `npx`: on Windows these are `.cmd` shims, which fail with `Connection closed`. The stdio bundle is rebuilt by `pnpm --filter @harness/mcp build`.
 
+## How a repo is identified
+
+A repo is its hosted project, read from the `origin` URL: `https://gitlab.com/team/app.git` and `git@gitlab.com:team/app.git` are both `gitlab.com/team/app`.
+
+- All worktrees and clones of a project are one repo. Projects split from one git history, and forks with their own remote, are separate repos.
+- Adding an `origin` later keeps the repo. If `origin` changes to another project, the harness asks: `harness_relink` when the project was renamed, `harness_init` when it is a new project.
+- Without a hosted `origin`, a repo is its folder plus its root commit. After moving the folder or rewriting the history, use `harness_relink`.
+
 ## One-time machine setup
 
 **1. Global gitignore** — keep tool-generated files out of every repo without editing each `.gitignore`:
