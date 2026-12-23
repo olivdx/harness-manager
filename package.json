@@ -17,6 +17,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:backup": "tsx scripts/db-backup.ts",
     "db:restore": "tsx scripts/db-restore.ts",
+    "secrets:import-vault": "tsx scripts/import-vault.ts",
     "docs:prompts": "tsx scripts/render-prompts.ts"
   },
   "devDependencies": {

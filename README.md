@@ -249,6 +249,24 @@ Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API is served b
 | `/repos/[id]/agents` | Agent roles |
 | `/repos/[id]/config` | Local path, main branch, shell, remote, root commit; setup and check commands; hard constraints |
 
+## Secrets
+
+Tokens your agents need, for example for Jira, are kept in one list for the whole machine. Add, edit and delete them on the dashboard's **Secrets** page (`/secrets`). Say in the description which service a secret is for: agents choose by it.
+
+Agents in every repo see the names and descriptions, and read a value with `harness_get_secret`. The value is then part of that agent's conversation, so store tokens that you can revoke.
+
+**Key file.** Values are encrypted in the database. The key is `~/.harness/secret.key` (change the path with `HARNESS_SECRET_KEY_FILE`), created when you save the first secret. `pnpm db:backup` does not include it: keep a copy somewhere safe, apart from the database backups. Without the key the values are lost, and each secret must be entered again on the page.
+
+**Import from vault-mcp.** The harness server must be running.
+
+```bash
+pnpm secrets:import-vault                # list the names in the vault, import nothing
+pnpm secrets:import-vault JIRA_TOKEN     # import the names you choose
+pnpm secrets:import-vault --all          # import all of them
+```
+
+It reads `secrets.yaml` in `VAULT_MCP_HOME` (default `~/.vault-mcp`). It never prints values, changes the vault file or overwrites a secret the harness already has. Names must be capital letters, digits and `_`; others are reported as failed. Afterwards, give each imported secret a proper description on the Secrets page.
+
 ## Backups
 
 Losing the database loses all context, so back it up.
