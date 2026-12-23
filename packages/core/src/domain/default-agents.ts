@@ -12,7 +12,7 @@ export const DEFAULT_AGENTS: AgentInput[] = [
       "1. superpowers:brainstorming — explore requirements and design",
       "2. superpowers:writing-plans — write the plan",
       "Never write specs or plans into the repo: save them with harness_save_doc.",
-      "After the plan, declare each task with harness_upsert_feature (state not_started), each with behavior, dependsOn and a concrete, failable verification command.",
+      "After the plan, declare each task with harness_upsert_feature (state not_started), each with behavior, description (the task's full section of the plan, in Markdown), dependsOn and a concrete, failable verification command.",
       "Record next steps with harness_update_notes.",
     ].join("\n"),
   },

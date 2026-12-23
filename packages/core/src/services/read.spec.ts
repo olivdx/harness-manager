@@ -273,6 +273,7 @@ describe("features / timeline / session / run", () => {
     const repo = await newRepo();
     const passed = await run(repo.id, "passed", { diffStat: { files: 2, insertions: 5, deletions: 1 }, durationMs: 40 });
     const f = await feat(repo.id, "passing", {
+      description: "- [ ] Step 1",
       dependsOn: ["F0"],
       verificationEditedAt: NOW,
       passedRunId: passed.id,
@@ -282,11 +283,12 @@ describe("features / timeline / session / run", () => {
     const rows = await svc.features(repo.id);
     const fr = rows.find((r) => r.id === f.id)!;
     expect(fr.verificationEdited).toBe(true);
+    expect(fr.description).toBe("- [ ] Step 1");
     expect(fr.dependsOn).toEqual(["F0"]);
     expect(fr.passedRun).toEqual({ id: passed.id, commitSha: "abc", branch: "b", diffStat: { files: 2, insertions: 5, deletions: 1 } });
     expect(fr.lastRun).toMatchObject({ id: passed.id, status: "passed", durationMs: 40 });
     const gr = rows.find((r) => r.id === g.id)!;
-    expect(gr).toMatchObject({ verificationEdited: false, lastRun: null, passedRun: null });
+    expect(gr).toMatchObject({ description: null, verificationEdited: false, lastRun: null, passedRun: null });
 
     const s = await session(repo.id, `/wt/${repo.id}/t`);
     await db.prisma.sessionEvent.createMany({

@@ -14,6 +14,7 @@ const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior" | "state">): FeatureRow {
   return {
     id: `id-${over.key}`,
+    description: null,
     verification: "pnpm test",
     dependsOn: [],
     claimWorktree: null,

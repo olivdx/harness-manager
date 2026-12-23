@@ -28,6 +28,8 @@ export interface ManagedContext {
   claim: {
     key: string;
     behavior: string;
+    /** Markdown: the task's section of the plan. */
+    description: string | null;
     verification: string;
     state: FeatureState;
     pauseNote: string | null;
@@ -234,6 +236,7 @@ export class ContextService {
       claim: mine && {
         key: mine.key,
         behavior: mine.behavior,
+        description: mine.description,
         verification: mine.verification,
         state: mine.state,
         pauseNote: mine.pauseNote,

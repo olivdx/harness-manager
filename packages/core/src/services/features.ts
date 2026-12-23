@@ -27,6 +27,11 @@ function deps_(f: Feature): string[] {
   return Array.isArray(f.dependsOn) ? (f.dependsOn as string[]) : [];
 }
 
+/** A blank description is stored as none. */
+function descriptionOf(text: string | undefined): string | null {
+  return text?.trim() ? text : null;
+}
+
 export class FeatureService {
   constructor(
     private readonly deps: HarnessDeps,
@@ -93,6 +98,7 @@ export class FeatureService {
           repoId: repo.id,
           key: input.key,
           behavior: input.behavior,
+          description: descriptionOf(input.description),
           verification: input.verification,
           timeoutSec: input.timeoutSec ?? null,
           exclusive: input.exclusive ?? false,
@@ -120,6 +126,7 @@ export class FeatureService {
       where: { id: existing.id, state: existing.state },
       data: {
         behavior: input.behavior,
+        ...(input.description !== undefined ? { description: descriptionOf(input.description) } : {}),
         verification: input.verification,
         dependsOn: dependsOn as Prisma.InputJsonValue,
         ...(input.timeoutSec !== undefined ? { timeoutSec: input.timeoutSec } : {}),

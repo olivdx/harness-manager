@@ -53,6 +53,24 @@ async function ready(checkCommands: unknown[] = [{ name: "ok", command: 'node -e
 }
 
 describe("feature tools", () => {
+  it("gives the description to the claimer and only flags it in the list", async () => {
+    const { f, wt } = await ready();
+    const description = "**Files:** `f01.txt`\n\n- [ ] Step 1: create it";
+    const up = await call("harness_upsert_feature", {
+      repoRoot: f.dir,
+      key: "F01",
+      behavior: "behavior 1",
+      description,
+      verification: SLOW_VERIFY,
+    });
+    expect(json(up).description).toBe(description);
+    const listed = json(await call("harness_list_features", { repoRoot: f.dir }));
+    expect(listed.map((x: { hasDescription: boolean }) => x.hasDescription)).toEqual([true, false, false]);
+    expect("description" in listed[0]).toBe(false);
+    expect(json(await call("harness_claim_task", { repoRoot: wt, key: "F01" })).description).toBe(description);
+    expect(json(await call("harness_get_context", { repoRoot: wt })).claim.description).toBe(description);
+  });
+
   it("lists features without a session and filters by state", async () => {
     const { f } = await ready();
     const all = json(await call("harness_list_features", { repoRoot: f.dir }));

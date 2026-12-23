@@ -105,7 +105,7 @@ describe("ContextService.getContext", () => {
     const dead = createHarness({ prisma: db.prisma, databaseUrl: db.url, pid: 999999 });
     const ghost = (await dead.sessions.openOrReuse(repo, ra.info)).session;
     await dead.features.claim(repo, ra.info, ghost, "F01");
-    await db.prisma.feature.updateMany({ where: { repoId: repo.id, key: "F01" }, data: { pauseNote: "tests half written" } });
+    await db.prisma.feature.updateMany({ where: { repoId: repo.id, key: "F01" }, data: { pauseNote: "tests half written", description: "- [ ] Step 1" } });
     const run = await db.prisma.verificationRun.create({
       data: {
         repoId: repo.id, sessionId: ghost.id, kind: "feature", status: "running", command: VERIFY,
@@ -120,7 +120,7 @@ describe("ContextService.getContext", () => {
     expect(r.stderrTail).toContain("999999");
     expect(ctx.session.id).not.toBe(ghost.id);
     expect(ctx.session.reused).toBe(false);
-    expect(ctx.claim).toMatchObject({ key: "F01", state: "active", pauseNote: "tests half written" });
+    expect(ctx.claim).toMatchObject({ key: "F01", description: "- [ ] Step 1", state: "active", pauseNote: "tests half written" });
     expect(ctx.previousSession).toMatchObject({ status: "abandoned" });
     expect(ctx.warnings).toContain(
       "Claim F01 was inherited from an abandoned session. Read its pauseNote, then verify it or release it.",

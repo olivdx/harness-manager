@@ -79,7 +79,14 @@ export type FeatureKey = z.infer<typeof FeatureKeySchema>;
 /** Plain object (has `.shape`) for tool registration; use FeatureInputSchema for validation. */
 export const FeatureInputObject = z.object({
   key: FeatureKeySchema,
-  behavior: z.string().min(1),
+  behavior: z.string().min(1).describe("One or two sentences: what works when the task is done."),
+  description: z
+    .string()
+    .optional()
+    .describe(
+      "Markdown: the task's full section from the plan (files, interfaces, steps), copied rather than summarized. " +
+        "Shown on the dashboard and given to the agent that claims the task. Omit on edit to keep it; blank clears it.",
+    ),
   verification: z.string().min(1),
   dependsOn: z.array(FeatureKeySchema).optional(),
   timeoutSec: TimeoutSecSchema.optional(),
