@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskSecrets } from "./mask.js";
+import { findSecret, maskSecrets } from "./mask.js";
 
 const JIRA = { name: "JIRA", value: "TOKENVALUE1" };
 
@@ -62,7 +62,45 @@ describe("maskSecrets", () => {
     expect(maskSecrets("e-one-xx\r\nend", [pem])).toBe("***PEM***\r\nend");
   });
 
+  it("masks the start of a value cut off at the end", () => {
+    expect(maskSecrets("rest TOKENVAL", [JIRA])).toBe("rest ***JIRA***");
+    expect(maskSecrets("rest TOKENVA", [JIRA])).toBe("rest TOKENVA"); // 7 characters
+    expect(maskSecrets("TOKENVAL rest", [JIRA])).toBe("TOKENVAL rest"); // not at the end
+  });
+
+  it("masks JSON-escaped and URL-encoded forms", () => {
+    const s = { name: "S", value: 'pass"w/rd&1' };
+    expect(maskSecrets(JSON.stringify({ a: s.value }), [s])).toBe('{"a":"***S***"}');
+    expect(maskSecrets(`?t=${encodeURIComponent(s.value)}&x=1`, [s])).toBe("?t=***S***&x=1");
+    const pem = { name: "PEM", value: "line-one-xx\nline-two-xx" };
+    expect(maskSecrets(JSON.stringify(pem.value), [pem])).toBe('"***PEM***"');
+  });
+
+  it("masks base64 text that holds a value, as Basic auth does", () => {
+    const b64 = (t: string) => Buffer.from(t).toString("base64");
+    expect(maskSecrets(`> Authorization: Basic ${b64("me@example.com:TOKENVALUE1")}\n`, [JIRA])).toBe(
+      "> Authorization: Basic ***JIRA***\n",
+    );
+    expect(maskSecrets(`x ${b64("nothing to hide here")} y`, [JIRA])).toBe(`x ${b64("nothing to hide here")} y`);
+  });
+
   it("treats special characters in values and names literally", () => {
     expect(maskSecrets("x a.b*c$&(d y", [{ name: "S", value: "a.b*c$&(d" }])).toBe("x ***S*** y");
+  });
+});
+
+describe("findSecret", () => {
+  it("names the secret whose whole value is anywhere in the input", () => {
+    expect(findSecret({ a: ["x", { b: "curl TOKENVALUE1 now" }] }, [JIRA])).toBe("JIRA");
+    expect(findSecret({ TOKENVALUE1: 1 }, [JIRA])).toBe("JIRA");
+    const pem = { name: "PEM", value: "-----BEGIN KEY-----\n\"abc\"\n" };
+    expect(findSecret({ body: `see:\n${pem.value}` }, [JIRA, pem])).toBe("PEM");
+    expect(findSecret({ body: "a -----BEGIN KEY----- header" }, [pem])).toBeNull();
+  });
+
+  it("ignores short values and input without one", () => {
+    expect(findSecret({ a: "1234567" }, [{ name: "S", value: "1234567" }])).toBeNull();
+    expect(findSecret({ a: "TOKENVALUE" }, [JIRA])).toBeNull();
+    expect(findSecret({}, [JIRA])).toBeNull();
   });
 });

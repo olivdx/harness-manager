@@ -76,6 +76,27 @@ describe("ContextService.getContext", () => {
     }
   }, 60_000);
 
+  it("still opens, without secrets, when the key file cannot be read", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "hm-context-"));
+    const git = await createGitRepo();
+    fixtures.push(git);
+    try {
+      const good = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: path.join(dir, "secret.key") });
+      await good.secrets.create({ name: "JIRA_TOKEN", value: "made-up-token-123" });
+      const h = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: dir });
+      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets: [] });
+      h.secrets.list = async () => {
+        throw new Error("query failed");
+      };
+      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets: [] });
+      await h.repos.init(git.dir, { name: "r" } as never);
+      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: true, secrets: [] });
+    } finally {
+      await db.prisma.secret.deleteMany();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("recovers a worktree whose MCP process died: abandons it, errors its run, reopens and warns", async () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");

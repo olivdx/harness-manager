@@ -1,3 +1,8 @@
+/** True when `err` is a Prisma P2025: the row to change does not exist. */
+export function isMissingRow(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "P2025";
+}
+
 /** True when `err` is a Prisma P2002 unique violation, optionally restricted to a column name. */
 export function isUniqueViolation(err: unknown, field?: string): boolean {
   const e = err as {

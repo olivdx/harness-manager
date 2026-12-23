@@ -105,6 +105,42 @@ describe("harness_get_secret", () => {
   });
 });
 
+describe("a secret's value in a tool's input", () => {
+  it("is refused before anything is stored", async () => {
+    const f = await repo("app-four");
+    await call("harness_get_context", { repoRoot: f.dir });
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["harness_upsert_feature", { key: "F01", behavior: "b", verification: `curl -H "Authorization: Bearer ${VALUE}" http://x` }],
+      ["harness_handoff", { summary: `used ${VALUE}` }],
+      ["harness_update_notes", { addNextSteps: [`token is ${VALUE}`] }],
+    ];
+    for (const [name, args] of calls) {
+      const r = await call(name, { repoRoot: f.dir, ...args });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain("JIRA_TOKEN");
+      expect(text(r)).not.toContain(VALUE);
+    }
+    expect(await db.prisma.feature.count({ where: { repo: { name: "app-four" } } })).toBe(0);
+    expect(JSON.stringify(await db.prisma.sessionEvent.findMany())).not.toContain(VALUE);
+    expect(JSON.stringify(await db.prisma.session.findMany())).not.toContain(VALUE);
+  });
+
+  it("does not refuse a repoRoot that contains one, nor any call when secrets cannot be loaded", async () => {
+    const f = await repo("app-five");
+    await harness.secrets.create({ name: "FOLDER", value: path.basename(f.dir) });
+    expect((await call("harness_get_context", { repoRoot: f.dir })).isError).toBeUndefined();
+    const values = harness.secrets.values;
+    harness.secrets.values = async () => {
+      throw new Error("no key");
+    };
+    try {
+      expect((await call("harness_update_notes", { repoRoot: f.dir, addNextSteps: ["go on"] })).isError).toBeUndefined();
+    } finally {
+      harness.secrets.values = values;
+    }
+  });
+});
+
 describe("secret rules", () => {
   it("are part of the rules for registered and unregistered repos", () => {
     for (const rules of [OPERATING_RULES, UNMANAGED_RULES]) {

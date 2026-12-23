@@ -87,6 +87,15 @@ describe("Secrets", () => {
     expect(field("Value")).toHaveValue("");
   });
 
+  it("warns that a short value is not masked", () => {
+    render(<Secrets secrets={[]} now={NOW} actions={actions()} />);
+    click("Add secret");
+    type("Value", " 1234567 ");
+    expect(screen.getByText(/Values under 8 characters are not hidden/)).toBeInTheDocument();
+    type("Value", "12345678");
+    expect(screen.queryByText(/Values under 8 characters/)).toBeNull();
+  });
+
   it("edits without asking for the value again", async () => {
     const acts = actions();
     render(<Secrets secrets={[JIRA]} now={NOW} actions={acts} />);

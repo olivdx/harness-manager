@@ -78,6 +78,17 @@ describe("SecretCipher", () => {
     for (const [i, s] of sealed.entries()) expect(await ciphers[0]!.open("A", s)).toBe(`v${i}`);
   });
 
+  it("a key file that cannot be read: no current key, a clear error to seal, and open rejects", async () => {
+    const sealed = await new SecretCipher(keyFile).seal("A", "v");
+    const folder = path.join(dir, "is-a-folder");
+    await fs.mkdir(folder);
+    const cipher = new SecretCipher(folder);
+    expect(await cipher.currentKeyId()).toBeNull();
+    await expect(cipher.seal("A", "v")).rejects.toMatchObject({ code: "INVALID_STATE", why: expect.stringContaining(folder) });
+    // Not null: a caller that masks output must know that it could not load the value.
+    await expect(cipher.open("A", sealed)).rejects.toMatchObject({ code: "EISDIR" });
+  });
+
   it("refuses an invalid key file and leaves it unchanged", async () => {
     await fs.mkdir(path.dirname(keyFile), { recursive: true });
     await fs.writeFile(keyFile, "not a key");

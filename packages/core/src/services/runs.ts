@@ -35,6 +35,8 @@ export interface StartRunRequest {
   onFinished?: (run: VerificationRun) => Promise<void>;
 }
 
+type SecretValue = Awaited<ReturnType<SecretService["values"]>>[number];
+
 const TERMINAL: RunStatus[] = ["passed", "failed", "timed_out", "error"];
 const ACTIVE: RunStatus[] = ["queued", "running"];
 const POLL_MS = 250;
@@ -248,15 +250,21 @@ export class RunService {
     return r;
   }
 
-  /** The outputs with the user's secrets masked. Never rejects: what cannot be masked is withheld. */
-  private async masked(outputs: string[]): Promise<string[]> {
+  /** Every readable secret, or null when they cannot be loaded. */
+  private loadSecrets(): Promise<SecretValue[] | null> {
+    return this.secrets.values().catch(() => null);
+  }
+
+  /**
+   * The outputs with the user's secrets masked: those from `before` the command started, which may have
+   * been changed or deleted since, and the current ones. Never rejects: what cannot be masked is withheld.
+   */
+  private async masked(outputs: string[], before: SecretValue[] | null): Promise<string[]> {
     if (outputs.every((o) => o === "")) return outputs;
-    try {
-      const secrets = await this.secrets.values();
-      return outputs.map((o) => maskSecrets(o, secrets));
-    } catch {
-      return outputs.map((o) => (o === "" ? "" : WITHHELD));
-    }
+    const after = await this.loadSecrets();
+    if (!before || !after) return outputs.map((o) => (o === "" ? "" : WITHHELD));
+    const secrets = [...new Map([...before, ...after].map((s) => [`${s.name}\0${s.value}`, s])).values()];
+    return outputs.map((o) => maskSecrets(o, secrets));
   }
 
   /** Never rejects. */
@@ -277,6 +285,7 @@ export class RunService {
         let res: Partial<ExecResult> = {};
         /** Why the command could not run. */
         let failure = "";
+        let before: SecretValue[] | null = [];
         /** The harness's own words: kept when the output is withheld. */
         let note = "";
         if (signal.aborted) {
@@ -287,6 +296,7 @@ export class RunService {
             where: { id: runId },
             data: { status: "running", startedAt: now() },
           });
+          before = await this.loadSecrets();
           try {
             res = await execCommand({
               command: req.command,
@@ -306,7 +316,7 @@ export class RunService {
             failure = e instanceof Error ? e.message : String(e);
           }
         }
-        const [stdout = "", stderr = ""] = await this.masked([res.stdoutTail ?? "", failure || (res.stderrTail ?? "")]);
+        const [stdout = "", stderr = ""] = await this.masked([res.stdoutTail ?? "", failure || (res.stderrTail ?? "")], before);
         final = await prisma.verificationRun.update({
           where: { id: runId },
           data: {

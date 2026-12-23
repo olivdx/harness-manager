@@ -15,6 +15,8 @@ export interface SecretFormInput {
 const FIELD =
   "w-full rounded-lg border border-border bg-panel-2 px-3 text-[13px] text-fg outline-none placeholder:text-muted focus-visible:border-accent";
 const LABEL = "text-[12px] font-medium text-fg/80";
+/** Core masks values from this length on (secrets/mask.ts). */
+const MASKED_FROM = 8;
 const HINT = "text-[12px] text-muted";
 
 /** Adds a secret, or edits `editing`. The input lives here only, and is gone once the form closes. */
@@ -50,11 +52,13 @@ export function SecretForm({
     if (!pending) onSubmit({ name, description, value });
   }
 
-  const hint = !editing
-    ? null
-    : editing.readable
-      ? "Leave empty to keep the current value"
-      : "The saved value can no longer be read. Enter it again.";
+  function hintText(): string | null {
+    const length = value.trim().length;
+    if (length > 0 && length < MASKED_FROM) return `Values under ${MASKED_FROM} characters are not hidden in the output of checks`;
+    if (!editing) return null;
+    return editing.readable ? "Leave empty to keep the current value" : "The saved value can no longer be read. Enter it again.";
+  }
+  const hint = hintText();
 
   return (
     <Card className="p-4">

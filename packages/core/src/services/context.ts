@@ -128,8 +128,10 @@ export class ContextService {
     private readonly secrets: SecretService,
   ) {}
 
+  /** Empty when they cannot be listed: a problem with secrets must not keep an agent from its work. */
   private async listSecrets(): Promise<SecretListing[]> {
-    return (await this.secrets.list()).filter((s) => s.readable).map(({ name, description }) => ({ name, description }));
+    const all = await this.secrets.list().catch(() => []);
+    return all.filter((s) => s.readable).map(({ name, description }) => ({ name, description }));
   }
 
   getContext(repoRoot: string): Promise<ContextResult> {

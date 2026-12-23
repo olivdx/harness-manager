@@ -11,12 +11,14 @@ interface Match {
 
 /**
  * Replaces the secrets' values in `text` with `***NAME***`: whole values, the lines of a multi-line
- * value (a terminal may indent them or change the line breaks), and the rest of a value that the
- * start of `text` was cut out of. All matches are found first and overlapping ones become one mask,
+ * value (a terminal may indent them or change the line breaks), their JSON-escaped and URL-encoded
+ * forms, base64 text that holds one, and what is left of a value cut off at either end of `text`. All matches are found first and overlapping ones become one mask,
  * so no part of a value stays behind when values contain or overlap each other.
  */
 export function maskSecrets(text: string, secrets: Array<{ name: string; value: string }>): string {
-  const matches = secrets.flatMap(({ name, value }) => parts(value).flatMap((part) => find(text, part, name)));
+  const wanted = secrets.map(({ name, value }) => ({ name, parts: parts(value) }));
+  const matches = wanted.flatMap(({ name, parts }) => parts.flatMap(encoded).flatMap((part) => find(text, part, name)));
+  matches.push(...findBase64(text, wanted));
   if (matches.length === 0) return text;
   matches.sort((a, b) => a.start - b.start);
 
@@ -49,6 +51,33 @@ function parts(value: string): string[] {
   return [...new Set(all)].filter((p) => p.length >= MIN_CHARS);
 }
 
+/** `part` as it is, inside a JSON string, and in a URL. */
+function encoded(part: string): string[] {
+  return [...new Set([part, JSON.stringify(part).slice(1, -1), encodeURIComponent(part)])];
+}
+
+/** Base64 text that decodes to something with a value in it, such as Basic auth's `user:token`. */
+function findBase64(text: string, wanted: Array<{ name: string; parts: string[] }>): Match[] {
+  const found: Match[] = [];
+  if (wanted.every((w) => w.parts.length === 0)) return found;
+  for (const m of text.matchAll(/[A-Za-z0-9+/_-]{11,}={0,2}/g)) {
+    const decoded = Buffer.from(m[0], "base64").toString("utf8");
+    const hit = wanted.find((w) => w.parts.some((p) => decoded.includes(p)));
+    if (hit) found.push({ start: m.index, end: m.index + m[0].length, name: hit.name, size: m[0].length });
+  }
+  return found;
+}
+
+/** The name of a secret whose whole value is in one of `input`'s strings or keys, else null. */
+export function findSecret(input: unknown, secrets: Array<{ name: string; value: string }>): string | null {
+  const json = JSON.stringify(input) ?? "";
+  const hit = secrets.find(({ value }) => {
+    const v = value.trim();
+    return v.length >= MIN_CHARS && json.includes(JSON.stringify(v).slice(1, -1));
+  });
+  return hit?.name ?? null;
+}
+
 function find(text: string, part: string, name: string): Match[] {
   const size = part.length;
   const found: Match[] = [];
@@ -59,6 +88,12 @@ function find(text: string, part: string, name: string): Match[] {
   for (let n = Math.min(size - 1, text.length); n >= MIN_CHARS; n--) {
     if (text.startsWith(part.slice(-n))) {
       found.push({ start: 0, end: n, name, size });
+      break;
+    }
+  }
+  for (let n = Math.min(size - 1, text.length); n >= MIN_CHARS; n--) {
+    if (text.endsWith(part.slice(0, n))) {
+      found.push({ start: text.length - n, end: text.length, name, size });
       break;
     }
   }
