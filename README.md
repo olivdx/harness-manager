@@ -8,32 +8,7 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 
 ## Architecture
 
-```
-┌──────────────────────────────── Your machine ─────────────────────────────────┐
-│                                                                               │
-│  Claude Code / Cursor                                                         │
-│   ├─ orchestrator agent ─┐   main checkout (main branch)                      │
-│   ├─ worker 1 ───────────┤   worktree A, own branch, holds task F01           │
-│   ├─ worker 2 ───────────┤   worktree B, own branch, holds task F02           │
-│   └─ worker N ───────────┤   …                                                │
-│                          │ MCP over HTTP (one MCP session per client session)│
-│                          ▼                                                    │
-│  harness server (Node, on the host, 127.0.0.1:4000, started at logon)         │
-│   ├─ /mcp   claims tasks atomically (Postgres transaction)                    │
-│   │         runs verify / checks in the right worktree (shared queue)         │
-│   │         records session events and heartbeats                             │
-│   └─ API    dashboard: GET, plus writes on /skills and /secrets               │
-│                          │ postgresql://localhost:5434                        │
-│  ┌──────────── Docker ───▼──────────────────────────────────────────────────┐ │
-│  │  harness-postgres (volume harness_pg_data)                               │ │
-│  │  harness-migrate (runs once)                                             │ │
-│  │  harness-web :3000 ── calls the host server at host.docker.internal:4000 │ │
-│  └──────────────────────────────────────────────────────────────────────────┘ │
-│                                                                               │
-│  Browser ─▶ dashboard: who holds which task, what is running, what is ready   │
-│  You ─▶ review and merge the "ready to merge" branches by hand                │
-└───────────────────────────────────────────────────────────────────────────────┘
-```
+![Harness architecture: agents on worktrees talk to the host server over MCP; Postgres and the dashboard run in Docker](docs/assets/architecture.png)
 
 ## Requirements
 
