@@ -300,3 +300,17 @@ model SkillFile {
 
   @@unique([skillId, path])
 }
+
+/// Machine-wide secrets for agents. The value is encrypted; the key is a file outside the database.
+model Secret {
+  name        String    @id
+  description String    @default("")
+  keyId       String
+  iv          String
+  tag         String
+  ciphertext  String
+  lastUsedAt  DateTime?
+  lastUsedIn  String? // repo name, or folder of an unregistered repo
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
