@@ -47,6 +47,8 @@ export { githubRemote, parseGithubUrl, splitRef, type ParsedGithubUrl } from "./
 export { GitSkillFetcher, type Checkout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
 export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";
 export { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
+export { SecretCipher, defaultSecretKeyFile, type Sealed } from "./secrets/cipher.js";
+export { SecretService, type RevealedSecret, type SecretView } from "./services/secrets.js";
 export {
   SkillService,
   type CatalogEntrySummary,

@@ -147,6 +147,35 @@ export const HandoffInputSchema = HandoffInputObject.refine((h) => !h.force || !
   });
 export type HandoffInput = z.infer<typeof HandoffInputSchema>;
 
+export const MAX_SECRET_BYTES = 16384;
+
+export const SecretNameSchema = z
+  .string()
+  .regex(/^[A-Z][A-Z0-9_]{0,63}$/, "must be 1-64 capital letters, digits or underscores and start with a letter");
+
+/** A pasted one-line token loses the spaces and line break around it; a multi-line value (a key file) is kept as is. */
+const SecretValueSchema = z
+  .string()
+  .transform((v) => (/[\r\n]/.test(v.trim()) ? v : v.trim()))
+  .refine((v) => v.length > 0, "must not be empty")
+  .refine((v) => Buffer.byteLength(v, "utf8") <= MAX_SECRET_BYTES, `must be at most ${MAX_SECRET_BYTES} bytes`);
+
+const SecretDescriptionSchema = z.string().trim().max(500);
+
+export const SecretInputSchema = z.object({
+  name: SecretNameSchema,
+  description: SecretDescriptionSchema.default(""),
+  value: SecretValueSchema,
+});
+export type SecretInput = z.input<typeof SecretInputSchema>;
+
+/** The name cannot change: it is part of what the value is encrypted for. */
+export const SecretPatchSchema = z.object({
+  description: SecretDescriptionSchema.optional(),
+  value: SecretValueSchema.optional(),
+});
+export type SecretPatch = z.input<typeof SecretPatchSchema>;
+
 /** Parses `value` with `schema`; a mismatch becomes HarnessError(VALIDATION) listing every issue. */
 export function parseInput<S extends z.ZodTypeAny>(schema: S, value: unknown, what: string): z.output<S> {
   const r = schema.safeParse(value);

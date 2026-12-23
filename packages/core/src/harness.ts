@@ -7,8 +7,10 @@ import { KnowledgeService } from "./services/knowledge.js";
 import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
+import { SecretService } from "./services/secrets.js";
 import { SessionService } from "./services/sessions.js";
 import { SkillService } from "./services/skills.js";
+import { SecretCipher, defaultSecretKeyFile } from "./secrets/cipher.js";
 import { GitSkillFetcher, type SkillFetcher } from "./skills/fetcher.js";
 import { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
 
@@ -32,6 +34,8 @@ export interface Harness {
   read: ReadService;
   /** Machine-wide skill sources and installed skills (the Marketplace). */
   skills: SkillService;
+  /** Machine-wide encrypted secrets that agents can read. */
+  secrets: SecretService;
   /**
    * Stops the verification runs this process is executing (kills their commands, marks them error,
    * releases their slots), waiting at most ~5 s. Call it on exit, before abandoning sessions and
@@ -55,6 +59,8 @@ export function createHarness(opts: {
   skillFetcher?: SkillFetcher;
   /** Where installed skills are mirrored on disk; defaults to HARNESS_SKILLS_DIR or ~/.harness/skills. */
   skillsDir?: string;
+  /** The key secrets are encrypted with; defaults to HARNESS_SECRET_KEY_FILE or ~/.harness/secret.key. */
+  secretKeyFile?: string;
 }): Harness {
   const deps: HarnessDeps = {
     prisma: opts.prisma,
@@ -76,6 +82,7 @@ export function createHarness(opts: {
     opts.skillFetcher ?? new GitSkillFetcher(),
     new SkillMirror(opts.skillsDir ?? defaultSkillsDir()),
   );
+  const secrets = new SecretService(deps, new SecretCipher(opts.secretKeyFile ?? defaultSecretKeyFile()));
   return {
     prisma: opts.prisma,
     repos,
@@ -87,6 +94,7 @@ export function createHarness(opts: {
     context,
     read,
     skills,
+    secrets,
     shutdown: () => runs.shutdown(),
   };
 }
