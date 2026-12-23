@@ -2,6 +2,7 @@ import { HarnessError } from "../errors.js";
 import type { Prisma, Repo } from "../generated/prisma/client.js";
 import { DEFAULT_AGENTS } from "../domain/default-agents.js";
 import { detectMainBranch, inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
+import { pathProjectKey, remoteProjectKey } from "../git/project-key.js";
 import type { HarnessDeps } from "../harness.js";
 import {
   parseInput,
@@ -18,12 +19,15 @@ export class RepoService {
     // Validated here too (not only at the tool boundary): repo-supplied regexes must compile and guards stay on.
     const input = parseInput(RepoConfigInputSchema, raw, "repo config");
     const info = await inspectWorktree(repoRoot);
-    const existing = await this.deps.prisma.repo.findUnique({ where: { rootCommit: info.rootCommit } });
-    if (existing) throw alreadyRegistered(existing);
+    const projectKey = projectKeyOf(info);
+    const existing =
+      (await this.findRegistered(info)) ?? (await this.deps.prisma.repo.findUnique({ where: { projectKey } }));
+    if (existing) throw alreadyRegistered(existing, info);
     try {
       return await this.deps.prisma.$transaction(async (tx) => {
         const repo = await tx.repo.create({
           data: {
+            projectKey,
             rootCommit: info.rootCommit,
             name: input.name,
             localPath: info.mainCheckoutPath,
@@ -53,28 +57,58 @@ export class RepoService {
       });
     } catch (e) {
       if ((e as { code?: string }).code === "P2002") {
-        const winner = await this.deps.prisma.repo.findUnique({ where: { rootCommit: info.rootCommit } });
-        if (winner) throw alreadyRegistered(winner);
+        const winner = await this.deps.prisma.repo.findUnique({ where: { projectKey } });
+        if (winner) throw alreadyRegistered(winner, info);
       }
       throw e;
     }
+  }
+
+  /**
+   * The registered repo this checkout belongs to: the same hosted project, whatever its folder or root
+   * commit; else the same folder and root commit (its remote was added, changed or removed).
+   */
+  private async findRegistered(info: WorktreeInfo): Promise<Repo | null> {
+    const { prisma } = this.deps;
+    const projectKey = remoteProjectKey(info.remoteUrl);
+    const sameProject = projectKey ? await prisma.repo.findUnique({ where: { projectKey } }) : null;
+    return (
+      sameProject ??
+      (await prisma.repo.findFirst({
+        where: { localPath: info.mainCheckoutPath, rootCommit: info.rootCommit },
+        orderBy: { updatedAt: "desc" },
+      }))
+    );
+  }
+
+  /** A repo that is probably this one, but only the user can tell: same folder, or a moved one without a remote. */
+  private async findRelinkCandidate(info: WorktreeInfo): Promise<Repo | null> {
+    const { prisma } = this.deps;
+    const orderBy = { updatedAt: "desc" } as const;
+    const samePath = await prisma.repo.findFirst({ where: { localPath: info.mainCheckoutPath }, orderBy });
+    if (samePath || remoteProjectKey(info.remoteUrl)) return samePath;
+    return prisma.repo.findFirst({
+      where: { rootCommit: info.rootCommit, projectKey: { startsWith: pathProjectKey("") } },
+      orderBy,
+    });
   }
 
   async resolve(
     repoRoot: string,
   ): Promise<{ info: WorktreeInfo; repo: Repo | null; relinkCandidate: Repo | null }> {
     const info = await inspectWorktree(repoRoot);
-    const { prisma } = this.deps;
-    let repo = await prisma.repo.findUnique({ where: { rootCommit: info.rootCommit } });
-    if (repo) {
-      const patch: Prisma.RepoUpdateInput = {};
-      if (repo.localPath !== info.mainCheckoutPath) patch.localPath = info.mainCheckoutPath;
-      if (info.remoteUrl && repo.remoteUrl !== info.remoteUrl) patch.remoteUrl = info.remoteUrl;
-      if (Object.keys(patch).length > 0) repo = await prisma.repo.update({ where: { id: repo.id }, data: patch });
-      return { info, repo, relinkCandidate: null };
-    }
-    const relinkCandidate = await prisma.repo.findFirst({ where: { localPath: info.mainCheckoutPath } });
-    return { info, repo: null, relinkCandidate };
+    const repo = await this.findRegistered(info);
+    if (!repo) return { info, repo: null, relinkCandidate: await this.findRelinkCandidate(info) };
+
+    const projectKey = remoteProjectKey(info.remoteUrl);
+    const patch: Prisma.RepoUpdateInput = {};
+    if (repo.localPath !== info.mainCheckoutPath) patch.localPath = info.mainCheckoutPath;
+    if (repo.rootCommit !== info.rootCommit) patch.rootCommit = info.rootCommit;
+    if (info.remoteUrl && repo.remoteUrl !== info.remoteUrl) patch.remoteUrl = info.remoteUrl;
+    if (projectKey && repo.projectKey !== projectKey) patch.projectKey = projectKey;
+    if (Object.keys(patch).length === 0) return { info, repo, relinkCandidate: null };
+    const updated = await this.deps.prisma.repo.update({ where: { id: repo.id }, data: patch });
+    return { info, repo: updated, relinkCandidate: null };
   }
 
   async require(repoRoot: string): Promise<{ info: WorktreeInfo; repo: Repo }> {
@@ -90,13 +124,21 @@ export class RepoService {
       throw new HarnessError({
         code: "REPO_NOT_REGISTERED",
         error: "No registered repo to relink to this checkout",
-        why: `No repo is registered with root commit ${info.rootCommit} or at ${info.mainCheckoutPath}.`,
+        why: `No repo is registered as ${projectKeyOf(info)}, with root commit ${info.rootCommit} or at ${info.mainCheckoutPath}.`,
         fix: "Ask the user whether to register it with harness_init; do not run harness_init without their approval.",
       });
     }
     return this.deps.prisma.repo.update({
       where: { id: relinkCandidate.id },
-      data: { rootCommit: info.rootCommit, remoteUrl: info.remoteUrl ?? relinkCandidate.remoteUrl },
+      data: {
+        // Without a hosted remote now, a project the repo was registered as is still its best name.
+        projectKey:
+          remoteProjectKey(info.remoteUrl) ??
+          (isPathKey(relinkCandidate.projectKey) ? projectKeyOf(info) : relinkCandidate.projectKey),
+        rootCommit: info.rootCommit,
+        localPath: info.mainCheckoutPath,
+        remoteUrl: info.remoteUrl ?? relinkCandidate.remoteUrl,
+      },
     });
   }
 
@@ -120,12 +162,23 @@ export class RepoService {
   }
 }
 
-function alreadyRegistered(repo: Repo): HarnessError {
+function projectKeyOf(info: WorktreeInfo): string {
+  return remoteProjectKey(info.remoteUrl) ?? pathProjectKey(info.mainCheckoutPath);
+}
+
+function isPathKey(projectKey: string): boolean {
+  return projectKey.startsWith(pathProjectKey(""));
+}
+
+function alreadyRegistered(repo: Repo, info: WorktreeInfo): HarnessError {
   return new HarnessError({
     code: "ALREADY_REGISTERED",
     error: `Repo "${repo.name}" is already registered`,
-    why: `A repo with the same root commit exists (id ${repo.id}).`,
-    fix: "Use harness_update_config to change its configuration.",
+    why: `This project is already registered as ${repo.projectKey} (id ${repo.id}).`,
+    fix:
+      isPathKey(repo.projectKey) && repo.rootCommit !== info.rootCommit
+        ? `Its git history differs from the registered one. Ask the user whether to relink "${repo.name}", then call harness_relink; use harness_update_config to change its configuration.`
+        : "Use harness_update_config to change its configuration.",
   });
 }
 
@@ -134,10 +187,10 @@ function notRegistered(info: WorktreeInfo, candidate: Repo | null): HarnessError
     code: "REPO_NOT_REGISTERED",
     error: "This repo is not registered with the harness",
     why: candidate
-      ? `No repo matches root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${candidate.localPath} (history was probably rewritten).`
-      : `No repo is registered with root commit ${info.rootCommit}.`,
+      ? `No repo matches ${projectKeyOf(info)} with root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${candidate.localPath} (its history was probably rewritten, or its folder moved).`
+      : `No repo is registered as ${projectKeyOf(info)} (root commit ${info.rootCommit}).`,
     fix: candidate
-      ? `Ask the user whether to relink "${candidate.name}" to this history, then call harness_relink.`
+      ? `Ask the user whether to relink "${candidate.name}" to this checkout, then call harness_relink.`
       : "Ask the user whether to register this repo, then call harness_init.",
   });
 }

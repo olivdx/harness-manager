@@ -14,7 +14,7 @@ function deps(): HarnessDeps {
 }
 function newRepo(): Promise<Repo> {
   const id = randomUUID();
-  return db.prisma.repo.create({ data: { rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}` } });
+  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}` } });
 }
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try {

@@ -24,7 +24,7 @@ beforeAll(async () => {
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
   app = await buildApp(harness);
   const p = db.prisma;
-  const mk = (n: string) => p.repo.create({ data: { rootCommit: randomUUID(), name: n, localPath: `/tmp/${n}` } });
+  const mk = (n: string) => p.repo.create({ data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: n, localPath: `/tmp/${n}` } });
   repoId = (await mk("seeded")).id;
   emptyRepoId = (await mk("empty")).id;
   const f = await p.feature.create({

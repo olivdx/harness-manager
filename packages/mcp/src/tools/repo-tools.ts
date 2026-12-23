@@ -17,7 +17,7 @@ export const repoTools: ToolDef[] = [
   {
     name: "harness_relink",
     description:
-      "Re-attach a registered repo to this checkout after its git history was rewritten or re-cloned. Only after the user confirms; harness_get_context suggests it when needed.",
+      "Re-attach a registered repo to this checkout after its folder moved or its git history was rewritten, when no remote identifies it. Only after the user confirms; harness_get_context suggests it when needed.",
     input: { repoRoot },
     async handler(args, ctx) {
       return { data: await ctx.harness.repos.relink(await ctx.resolveRepoRoot(args.repoRoot)) };

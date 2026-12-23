@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { rename } from "node:fs/promises";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPrisma } from "../db/client.js";
 import { HarnessError } from "../errors.js";
@@ -136,6 +138,135 @@ describe("RepoService", () => {
     );
     const stored = await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } });
     expect(stored.debugPatterns).toEqual([{ pattern: "breakpoint\\(", extensions: ["py"] }]);
+  });
+});
+
+describe("repo identity", () => {
+  const cfg = (name: string) => ({ name, hardConstraints: [], checkCommands: [] });
+  const https = (project: string) => `https://gitlab.example.invalid/team/${project}.git`;
+  const ssh = (project: string) => `git@gitlab.example.invalid:team/${project}.git`;
+  const key = (project: string) => `gitlab.example.invalid/team/${project}`;
+
+  /** A fixture whose origin is `remote`. */
+  async function hosted(remote: string): Promise<GitFixture> {
+    const g = await fixture();
+    await g.git(["remote", "add", "origin", remote]);
+    return g;
+  }
+  /** A clone of `g` next to it (removed with it), sharing its root commit. */
+  async function cloneOf(g: GitFixture, remote: string): Promise<string> {
+    const dir = path.join(path.dirname(g.dir), `clone-${randomUUID()}`);
+    await g.git(["clone", g.dir, dir]);
+    await g.git(["remote", "set-url", "origin", remote], dir);
+    return dir;
+  }
+  async function rewriteHistory(g: GitFixture): Promise<void> {
+    await g.git(["checkout", "--orphan", "new"]);
+    await g.commit({ "b.txt": "b" }, `fresh root ${randomUUID()}`);
+    await g.git(["branch", "-D", "main"]);
+    await g.git(["branch", "-m", "new", "main"]);
+  }
+
+  it("same root commit, different projects -> two repos", async () => {
+    const [pa, pb] = [randomUUID(), randomUUID()];
+    const a = await hosted(https(pa));
+    const b = await cloneOf(a, https(pb));
+    const repos = new RepoService(deps());
+    const ra = await repos.init(a.dir, cfg("a"));
+
+    const before = await repos.resolve(b);
+    expect(before.repo).toBeNull();
+    expect(before.relinkCandidate).toBeNull();
+
+    const rb = await repos.init(b, cfg("b"));
+    expect(rb.id).not.toBe(ra.id);
+    expect(rb.rootCommit).toBe(ra.rootCommit);
+    expect([ra.projectKey, rb.projectKey]).toEqual([key(pa), key(pb)]);
+    expect((await repos.resolve(a.dir)).repo?.id).toBe(ra.id);
+    expect((await repos.resolve(b)).repo?.id).toBe(rb.id);
+  });
+
+  it("opening a sibling leaves the other repo unchanged", async () => {
+    const a = await hosted(https(randomUUID()));
+    const b = await cloneOf(a, https(randomUUID()));
+    const repos = new RepoService(deps());
+    const ra = await repos.init(a.dir, cfg("a"));
+    await repos.resolve(b);
+    expect(await db.prisma.repo.findUniqueOrThrow({ where: { id: ra.id } })).toEqual(ra);
+  });
+
+  it("SSH and HTTPS clones of one project -> one repo", async () => {
+    const project = randomUUID();
+    const a = await hosted(https(project));
+    const b = await cloneOf(a, ssh(project));
+    const repos = new RepoService(deps());
+    const ra = await repos.init(a.dir, cfg("a"));
+    expect((await repos.resolve(b)).repo?.id).toBe(ra.id);
+    expect(await codeOf(repos.init(b, cfg("b")))).toBe("ALREADY_REGISTERED");
+  });
+
+  it("remote added, changed, then removed in place -> same repo", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, cfg("g"));
+    expect(repo.projectKey).toBe(`path:${repo.localPath}`);
+
+    const [first, second] = [randomUUID(), randomUUID()];
+    await g.git(["remote", "add", "origin", https(first)]);
+    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(first) });
+    await g.git(["remote", "set-url", "origin", ssh(second)]);
+    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(second), remoteUrl: ssh(second) });
+    await g.git(["remote", "remove", "origin"]);
+    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(second) });
+    expect(await codeOf(repos.init(g.dir, cfg("again")))).toBe("ALREADY_REGISTERED");
+  });
+
+  it("history rewritten, same remote -> same repo", async () => {
+    const g = await hosted(https(randomUUID()));
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, cfg("g"));
+    await rewriteHistory(g);
+    const r = await repos.resolve(g.dir);
+    expect(r.repo?.id).toBe(repo.id);
+    expect(r.relinkCandidate).toBeNull();
+    expect(r.info.rootCommit).not.toBe(repo.rootCommit);
+    expect(r.repo?.rootCommit).toBe(r.info.rootCommit);
+  });
+
+  it("no remote, folder moved -> relink", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, cfg("g"));
+    const moved = `${g.dir}-moved`;
+    await rename(g.dir, moved);
+
+    const r = await repos.resolve(moved);
+    expect(r.repo).toBeNull();
+    expect(r.relinkCandidate?.id).toBe(repo.id);
+    const relinked = await repos.relink(moved);
+    expect(relinked).toMatchObject({
+      id: repo.id,
+      localPath: r.info.mainCheckoutPath,
+      projectKey: `path:${r.info.mainCheckoutPath}`,
+    });
+    expect((await repos.resolve(moved)).repo?.id).toBe(repo.id);
+  });
+
+  it("no remote, history rewritten -> init points to harness_relink", async () => {
+    const g = await fixture();
+    const repos = new RepoService(deps());
+    await repos.init(g.dir, cfg("g"));
+    await rewriteHistory(g);
+    const err = (await repos.init(g.dir, cfg("again")).catch((e: unknown) => e)) as HarnessError;
+    expect(err.code).toBe("ALREADY_REGISTERED");
+    expect(err.fix).toContain("harness_relink");
+  });
+
+  it("two inits at once -> one repo, one ALREADY_REGISTERED", async () => {
+    const g = await hosted(https(randomUUID()));
+    const repos = new RepoService(deps());
+    const codes = await Promise.all([codeOf(repos.init(g.dir, cfg("x"))), codeOf(repos.init(g.dir, cfg("y")))]);
+    expect(codes.sort()).toEqual(["ALREADY_REGISTERED", "NO_ERROR"]);
   });
 });
 

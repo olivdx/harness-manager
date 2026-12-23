@@ -14,7 +14,7 @@ function deps(): HarnessDeps {
 }
 function newRepo(extra: Partial<Prisma.RepoUncheckedCreateInput> = {}): Promise<Repo> {
   const id = randomUUID();
-  return db.prisma.repo.create({ data: { rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}`, ...extra } });
+  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}`, ...extra } });
 }
 let n = 0;
 function feat(repoId: string, state: FeatureState, extra: Record<string, unknown> = {}) {
