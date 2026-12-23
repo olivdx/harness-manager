@@ -32,7 +32,7 @@ export const featureTools: ToolDef[] = [
   {
     name: "harness_list_features",
     description:
-      "List the repo's features with state and readiness (ready = all dependencies merged). Needs a registered repo; no session required. Optional filters: state, ready.",
+      "List the repo's features with state and readiness (ready = all dependencies merged). hasDescription says whether a feature has a description; the text comes with harness_claim_task. Needs a registered repo; no session required. Optional filters: state, ready.",
     input: {
       repoRoot,
       state: z.enum(["not_started", "active", "blocked", "passing", "merged"]).optional(),
@@ -41,13 +41,15 @@ export const featureTools: ToolDef[] = [
     async handler(args, ctx) {
       const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
-      return { data: await ctx.harness.features.list(repo.id, { state: args.state, ready: args.ready }) };
+      const features = await ctx.harness.features.list(repo.id, { state: args.state, ready: args.ready });
+      // Descriptions are whole plan sections: listing them all would flood the agent's context.
+      return { data: features.map(({ description, ...f }) => ({ ...f, hasDescription: description !== null })) };
     },
   },
   {
     name: "harness_upsert_feature",
     description:
-      "Create or edit a feature (behavior plus a verification command that can fail). Requires an open session (harness_get_context). Only not_started or blocked features can be edited; state blocked needs blockedReason.",
+      "Create or edit a feature (behavior, a Markdown description with the task's plan section, and a verification command that can fail). Requires an open session (harness_get_context). Only not_started or blocked features can be edited; state blocked needs blockedReason.",
     input: { repoRoot, ...FeatureInputObject.shape },
     refine: FeatureInputSchema,
     async handler(args, ctx) {

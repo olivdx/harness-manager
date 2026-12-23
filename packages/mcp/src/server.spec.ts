@@ -68,6 +68,10 @@ describe("createMcpServer", () => {
     expect(await promptText("harness-plan", { goal: "ship billing" })).toContain("ship billing");
   });
 
+  it("harness-plan asks for each task's plan section as its description", async () => {
+    expect(await promptText("harness-plan")).toContain("`description`");
+  });
+
   it("harness-plan works without a goal (M3)", async () => {
     expect(await promptText("harness-plan", {})).toContain("ask the user for the goal");
     expect(await promptText("harness-plan")).toContain("ask the user for the goal");

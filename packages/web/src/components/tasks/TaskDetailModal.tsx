@@ -5,7 +5,9 @@ import Link from "next/link";
 import { X } from "lucide-react";
 import type { FeatureRow } from "@/lib/api";
 import { diffText, duration, relativeTime, shortSha } from "@/lib/format";
+import { cn } from "@/lib/cn";
 import { pillFor } from "@/lib/pill";
+import { DocBody } from "@/components/docs/DocBody";
 import { Flag } from "@/components/ui/Flag";
 import { MonoLabel } from "@/components/ui/MonoLabel";
 import { StatusPill } from "@/components/ui/StatusPill";
@@ -76,7 +78,11 @@ export function TaskDetailModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative z-10 flex max-h-[min(80vh,720px)] w-full max-w-[640px] flex-col overflow-hidden rounded-card border border-border bg-panel shadow-lg outline-none"
+        className={cn(
+          "relative z-10 flex w-full flex-col overflow-hidden rounded-card border border-border bg-panel shadow-lg outline-none",
+          // A description is a plan section: give it room to read.
+          row.description ? "max-h-[85vh] max-w-[880px]" : "max-h-[min(80vh,720px)] max-w-[640px]",
+        )}
       >
         <header className="flex items-start gap-3 border-b border-border px-5 py-4">
           <div className="mr-auto flex min-w-0 flex-col gap-2">
@@ -107,6 +113,11 @@ export function TaskDetailModal({
           <Section label="Behavior">
             <p className="whitespace-pre-wrap text-fg/90">{row.behavior}</p>
           </Section>
+          {row.description ? (
+            <Section label="Description">
+              <DocBody body={row.description} />
+            </Section>
+          ) : null}
           <Section label="Verification">
             <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] text-fg/90">{row.verification}</code>
           </Section>

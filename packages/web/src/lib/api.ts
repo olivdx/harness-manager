@@ -99,6 +99,8 @@ export interface FeatureRow {
   id: string;
   key: string;
   behavior: string;
+  /** Markdown: the task's section of the plan. */
+  description: string | null;
   verification: string;
   state: FeatureState;
   dependsOn: string[];

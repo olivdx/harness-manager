@@ -110,6 +110,7 @@ export interface FeatureRow {
   id: string;
   key: string;
   behavior: string;
+  description: string | null;
   verification: string;
   state: FeatureState;
   dependsOn: string[];
@@ -364,6 +365,7 @@ export class ReadService {
         id: f.id,
         key: f.key,
         behavior: f.behavior,
+        description: f.description,
         verification: f.verification,
         state: f.state,
         dependsOn: strings(f.dependsOn),

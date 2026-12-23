@@ -34,6 +34,7 @@ You work through the harness MCP server. Follow these rules in every repo.
 
 ## Tasks
 - One worktree = one agent = one task (WIP=1). Claim with \`harness_claim_task\`.
+- When you create a task from a plan, put its full plan section (files, interfaces, steps) in \`description\`, as Markdown. When you claim a task, read its \`description\` first.
 - Claiming needs the repo \`ready\`, a non-main branch, and every \`dependsOn\` task already merged.
 - Never work on the main branch. Every task gets a new branch that starts at main, never at another task's unmerged branch: if your client has no worktree, run \`git switch -c feat/<key>-<slug> <main>\` first (\`<main>\` is \`repo.mainBranch\` from \`harness_get_context\`).
 - Implement, commit (clean tree), then call \`harness_verify_feature\`. Only the server marks a task passing; it runs the verification on a clean, committed tree.

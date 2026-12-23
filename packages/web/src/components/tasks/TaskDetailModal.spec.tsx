@@ -16,6 +16,7 @@ const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior" | "state">): FeatureRow {
   return {
     id: `id-${over.key}`,
+    description: null,
     verification: "pnpm test",
     dependsOn: [],
     claimWorktree: null,
@@ -98,12 +99,24 @@ describe("TaskDetailModal", () => {
     expect(within(dialog).getByText(/merged/i)).toBeInTheDocument();
   });
 
+  it("renders the description as Markdown between Behavior and Verification", () => {
+    const row = { ...BARE, description: "**Files:** `a.ts`\n\n- [ ] Step 1: write the test" };
+    render(<TaskDetailModal row={row} now={NOW} onClose={() => undefined} />);
+    const dialog = screen.getByRole("dialog");
+    const section = within(dialog).getByText("Description").closest("section")!;
+    expect(within(section).getByText("a.ts").tagName).toBe("CODE");
+    expect(within(section).getByRole("checkbox")).not.toBeChecked();
+    expect(section.previousElementSibling).toHaveTextContent("Behavior");
+    expect(section.nextElementSibling).toHaveTextContent("Verification");
+  });
+
   it("hides sections that are absent on a bare row", () => {
     render(<TaskDetailModal row={BARE} now={NOW} onClose={() => undefined} />);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("F02")).toBeInTheDocument();
     expect(within(dialog).getByText("Signup form validates input")).toBeInTheDocument();
     expect(within(dialog).getByText("pnpm test")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Description")).toBeNull();
     expect(within(dialog).queryByText("Stale")).toBeNull();
     expect(within(dialog).queryByText("Regressed")).toBeNull();
     expect(within(dialog).queryByText("Edited")).toBeNull();

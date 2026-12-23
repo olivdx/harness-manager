@@ -110,6 +110,17 @@ describe("FeatureService upsert", () => {
     expect(edited.behavior).toBe("new");
   });
 
+  it("stores a description, keeps it when an edit omits it and clears it when blank", async () => {
+    const env = await setup();
+    const { session } = await env.main();
+    expect((await feat(env, session, "F01")).description).toBeNull();
+    const md = "**Files:** `a.ts`\n\n- [ ] Step 1";
+    expect((await feat(env, session, "F02", { description: md })).description).toBe(md);
+    expect((await feat(env, session, "F02", { behavior: "new" })).description).toBe(md);
+    expect((await feat(env, session, "F02", { description: "# v2" })).description).toBe("# v2");
+    expect((await feat(env, session, "F02", { description: " \n" })).description).toBeNull();
+  });
+
   it("locks the verification of an active feature", async () => {
     const env = await setup();
     const { session } = await env.main();

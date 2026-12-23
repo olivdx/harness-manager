@@ -93,6 +93,7 @@ model Feature {
   repoId               String
   key                  String // "F01"
   behavior             String
+  description          String? // Markdown: the task's section of the plan (files, interfaces, steps)
   verification         String // shell command; exit 0 = pass
   timeoutSec           Int?
   exclusive            Boolean      @default(false) // runs exclusively within the repo
