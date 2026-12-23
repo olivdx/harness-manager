@@ -66,7 +66,8 @@ export class RepoService {
 
   /**
    * The registered repo this checkout belongs to: the same hosted project, whatever its folder or root
-   * commit; else the same folder and root commit (its remote was added, changed or removed).
+   * commit; else the same folder and root commit (its remote was added or removed). A remote that now
+   * names another project is never matched: it may be a new project split from this one.
    */
   private async findRegistered(info: WorktreeInfo): Promise<Repo | null> {
     const { prisma } = this.deps;
@@ -75,7 +76,11 @@ export class RepoService {
     return (
       sameProject ??
       (await prisma.repo.findFirst({
-        where: { localPath: info.mainCheckoutPath, rootCommit: info.rootCommit },
+        where: {
+          localPath: info.mainCheckoutPath,
+          rootCommit: info.rootCommit,
+          ...(projectKey ? { projectKey: { startsWith: pathProjectKey("") } } : {}),
+        },
         orderBy: { updatedAt: "desc" },
       }))
     );
@@ -187,7 +192,7 @@ function notRegistered(info: WorktreeInfo, candidate: Repo | null): HarnessError
     code: "REPO_NOT_REGISTERED",
     error: "This repo is not registered with the harness",
     why: candidate
-      ? `No repo matches ${projectKeyOf(info)} with root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${candidate.localPath} (its history was probably rewritten, or its folder moved).`
+      ? `No repo matches ${projectKeyOf(info)} with root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${candidate.localPath} (its remote changed, its history was rewritten, or its folder moved).`
       : `No repo is registered as ${projectKeyOf(info)} (root commit ${info.rootCommit}).`,
     fix: candidate
       ? `Ask the user whether to relink "${candidate.name}" to this checkout, then call harness_relink.`

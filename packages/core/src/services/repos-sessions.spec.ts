@@ -205,20 +205,62 @@ describe("repo identity", () => {
     expect(await codeOf(repos.init(b, cfg("b")))).toBe("ALREADY_REGISTERED");
   });
 
-  it("remote added, changed, then removed in place -> same repo", async () => {
+  it("remote added, then removed in place -> same repo, key kept", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
     const repo = await repos.init(g.dir, cfg("g"));
     expect(repo.projectKey).toBe(`path:${repo.localPath}`);
 
-    const [first, second] = [randomUUID(), randomUUID()];
-    await g.git(["remote", "add", "origin", https(first)]);
-    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(first) });
-    await g.git(["remote", "set-url", "origin", ssh(second)]);
-    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(second), remoteUrl: ssh(second) });
+    const project = randomUUID();
+    await g.git(["remote", "add", "origin", https(project)]);
+    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
     await g.git(["remote", "remove", "origin"]);
-    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(second) });
+    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
     expect(await codeOf(repos.init(g.dir, cfg("again")))).toBe("ALREADY_REGISTERED");
+  });
+
+  it("remote changed to another project -> asks; relink moves the repo there", async () => {
+    const g = await hosted(https(randomUUID()));
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, cfg("g"));
+    const renamed = randomUUID();
+    await g.git(["remote", "set-url", "origin", ssh(renamed)]);
+
+    const r = await repos.resolve(g.dir);
+    expect(r.repo).toBeNull();
+    expect(r.relinkCandidate?.id).toBe(repo.id);
+    expect(await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } })).toEqual(repo);
+    expect(await repos.relink(g.dir)).toMatchObject({ id: repo.id, projectKey: key(renamed), remoteUrl: ssh(renamed) });
+    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
+  });
+
+  it("a clone re-pointed to a new project does not take over the original repo", async () => {
+    const [pa, pb] = [randomUUID(), randomUUID()];
+    const a = await hosted(https(pa));
+    const b = await cloneOf(a, https(pa));
+    const repos = new RepoService(deps());
+    const ra = await repos.init(a.dir, cfg("a"));
+    // The clone was opened last, so the repo's localPath is the clone's folder.
+    expect((await repos.resolve(b)).repo?.id).toBe(ra.id);
+    await a.git(["remote", "set-url", "origin", https(pb)], b);
+
+    expect((await repos.resolve(b)).repo).toBeNull();
+    expect((await repos.resolve(a.dir)).repo).toMatchObject({ id: ra.id, projectKey: key(pa) });
+    const rb = await repos.init(b, cfg("b"));
+    expect(rb.id).not.toBe(ra.id);
+    expect((await repos.resolve(a.dir)).repo?.id).toBe(ra.id);
+  });
+
+  it("relink without a remote keeps the hosted project key", async () => {
+    const project = randomUUID();
+    const g = await hosted(https(project));
+    const repos = new RepoService(deps());
+    const repo = await repos.init(g.dir, cfg("g"));
+    await g.git(["remote", "remove", "origin"]);
+    await rewriteHistory(g);
+    expect((await repos.resolve(g.dir)).relinkCandidate?.id).toBe(repo.id);
+    expect(await repos.relink(g.dir)).toMatchObject({ id: repo.id, projectKey: key(project) });
+    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
   });
 
   it("history rewritten, same remote -> same repo", async () => {
