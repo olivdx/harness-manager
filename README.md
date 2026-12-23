@@ -8,7 +8,7 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 
 ## Architecture
 
-![Harness architecture: agents on worktrees talk to the host server over MCP; Postgres and the dashboard run in Docker](docs/assets/architecture.png)
+![Harness architecture: agents talk to the host server over MCP and work in git worktrees; the core services run checks there, keep state in Postgres, and use ~/.harness for the secret key and the skills fetched from GitHub; the dashboard runs in Docker, and you review and merge by hand](docs/assets/architecture.png)
 
 ## Requirements
 
