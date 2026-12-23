@@ -30,7 +30,7 @@ async function setup(): Promise<Env> {
   const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
   const repos = new RepoService(d);
   const sessions = new SessionService(d);
-  const features = new FeatureService(d, new RunService(d), repos);
+  const features = new FeatureService(d, new RunService(d, { values: async () => [] }), repos);
   let repo = await repos.init(git.dir, { name: "r" } as never);
   repo = await db.prisma.repo.update({ where: { id: repo.id }, data: { status: "ready" } });
   const open = async (info: WorktreeInfo) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
@@ -357,7 +357,7 @@ function hookedFeatures(afterRead: () => Promise<unknown>): FeatureService {
     },
   });
   const d: HarnessDeps = { prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
-  return new FeatureService(d, new RunService(d), new RepoService(d));
+  return new FeatureService(d, new RunService(d, { values: async () => [] }), new RepoService(d));
 }
 
 async function mkRun(env: Env, featureId: string, over: Partial<Prisma.VerificationRunUncheckedCreateInput>): Promise<VerificationRun> {

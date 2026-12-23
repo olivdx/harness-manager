@@ -15,6 +15,14 @@ export const SKILL_RULES = `## Skills
 - A skill's supporting files are in its \`baseDir\` on this machine: read them with \`harness_get_skill_file\` or from disk, and run its scripts from there. Never copy skill files into the repo.
 `;
 
+/** How agents use the user's secrets. They apply in every repo, registered or not. */
+export const SECRET_RULES = `## Secrets
+- \`harness_get_context\` lists the user's secrets (\`secrets\`: name and description). When the user's task needs one, for example a Jira token, get its value with \`harness_get_secret\`.
+- Use a secret only with the service its description or name says, and only for what the user asked.
+- Never write a value into a reply, a file, a commit, a doc or a note. In a shell, pass it through an environment variable, not as text in the command.
+- Only the user adds, changes or deletes secrets, on the dashboard's Secrets page. If one is missing or rejected, ask the user.
+`;
+
 export const OPERATING_RULES = `# Harness operating rules
 
 You work through the harness MCP server. Follow these rules in every repo.
@@ -37,7 +45,8 @@ You work through the harness MCP server. Follow these rules in every repo.
 - The user reviews and merges manually. The harness only marks a task "ready to merge"; never merge for the user.
 
 ${NO_TRACE_RULES}
-${SKILL_RULES}`;
+${SKILL_RULES}
+${SECRET_RULES}`;
 
 /** What \`harness_get_context\` returns as \`rules\` for an unregistered repo: the no-trace rules still apply. */
 export const UNMANAGED_RULES = `# Harness rules (unregistered repo)
@@ -45,4 +54,5 @@ export const UNMANAGED_RULES = `# Harness rules (unregistered repo)
 This repo is not registered with the harness: work normally, and call \`harness_init\` only when the user asks.
 
 ${NO_TRACE_RULES}
-${SKILL_RULES}`;
+${SKILL_RULES}
+${SECRET_RULES}`;

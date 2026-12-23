@@ -8,6 +8,7 @@ import type { FeatureService } from "./features.js";
 import type { KnowledgeService } from "./knowledge.js";
 import type { RepoService } from "./repos.js";
 import type { RunService } from "./runs.js";
+import type { SecretService } from "./secrets.js";
 import type { SessionService } from "./sessions.js";
 
 export interface ManagedContext {
@@ -44,6 +45,8 @@ export interface ManagedContext {
   agents: Array<{ key: string; role: string; model: string | null; instructions: string }>;
   /** Skills installed on this machine; \`name\` is the key to pass to \`harness_get_skill\`. */
   skills: SkillListing[];
+  /** The user's secrets this machine can read; `name` is what to pass to `harness_get_secret`. */
+  secrets: SecretListing[];
   readiness: { ready: boolean; missing: string[] };
   /** The previous session of this worktree, when it ended unclean or abandoned: what to review. */
   previousSession: PreviousSession | null;
@@ -51,6 +54,11 @@ export interface ManagedContext {
 }
 
 export interface SkillListing {
+  name: string;
+  description: string;
+}
+
+export interface SecretListing {
   name: string;
   description: string;
 }
@@ -70,6 +78,7 @@ export interface UnmanagedContext {
   relinkSuggested: boolean;
   rules: string;
   skills: SkillListing[];
+  secrets: SecretListing[];
 }
 
 export type ContextResult = UnmanagedContext | ManagedContext;
@@ -116,7 +125,12 @@ export class ContextService {
     private readonly runs: RunService,
     private readonly features: FeatureService,
     private readonly checks: ChecksService,
+    private readonly secrets: SecretService,
   ) {}
+
+  private async listSecrets(): Promise<SecretListing[]> {
+    return (await this.secrets.list()).filter((s) => s.readable).map(({ name, description }) => ({ name, description }));
+  }
 
   getContext(repoRoot: string): Promise<ContextResult> {
     return withDbErrors(() => this.build(repoRoot), this.deps.databaseUrl);
@@ -126,7 +140,8 @@ export class ContextService {
     const { prisma } = this.deps;
     const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
     if (!repo) {
-      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, skills: await listSkills(this.deps) };
+      const [skills, secrets] = await Promise.all([listSkills(this.deps), this.listSecrets()]);
+      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, skills, secrets };
     }
 
     await this.sessions.sweepDead(repo.id);
@@ -135,7 +150,7 @@ export class ContextService {
     const { session, reused, previous } = await this.sessions.openOrReuse(repo, info);
     await this.features.refreshGitState(repo, info, session.id);
 
-    const [all, nextReady, passing, notes, decisions, docs, agents, skills, readiness, mainBranch] = await Promise.all([
+    const [all, nextReady, passing, notes, decisions, docs, agents, skills, secrets, readiness, mainBranch] = await Promise.all([
       prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
@@ -148,6 +163,7 @@ export class ContextService {
       this.knowledge.listDocs(repo.id),
       this.knowledge.listAgents(repo.id),
       listSkills(this.deps),
+      this.listSecrets(),
       this.checks.quickReadiness(repo),
       this.repos.mainBranch(repo, info),
     ]);
@@ -241,6 +257,7 @@ export class ContextService {
       docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
       agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
       skills,
+      secrets,
       readiness,
       previousSession,
       warnings,

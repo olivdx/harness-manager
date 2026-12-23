@@ -18,3 +18,21 @@ export async function touchSession(ctx: ToolContext, repo: Repo, info: WorktreeI
   const session = await ctx.harness.sessions.touchOpen(repo, info);
   if (session) ctx.session?.(session.id);
 }
+
+/**
+ * For tools that serve the whole machine (skills, secrets): they need no registered repo and no session.
+ * When the worktree has an open session the call still keeps it alive and shows up in its timeline.
+ * Returns where the call came from, or null without a resolvable worktree.
+ */
+export async function touchIfOpen(
+  ctx: ToolContext,
+  root: string | undefined,
+): Promise<{ info: WorktreeInfo; repo: Repo | null } | null> {
+  try {
+    const { info, repo } = await ctx.harness.repos.resolve(await ctx.resolveRepoRoot(root));
+    if (repo) await touchSession(ctx, repo, info);
+    return { info, repo };
+  } catch {
+    return null;
+  }
+}

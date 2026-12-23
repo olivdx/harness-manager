@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NO_TRACE_RULES, OPERATING_RULES, UNMANAGED_RULES } from "../domain/operating-rules.js";
@@ -45,12 +46,34 @@ describe("ContextService.getContext", () => {
     fixtures.push(git);
     const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
     const ctx = await h.context.getContext(git.dir);
-    expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES, skills: [] });
+    expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES, skills: [], secrets: [] });
     // Spec §12.3: the no-trace rules reach agents in every repo, registered or not.
     if (ctx.managed) throw new Error("unexpected");
     expect(ctx.rules).toContain(NO_TRACE_RULES);
     expect(ctx.rules).toContain("AGENTS.md");
     expect(ctx.rules).toContain("Co-authored-by");
+  }, 60_000);
+
+  it("lists readable secrets by name and description only, registered or not", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "hm-context-"));
+    const git = await createGitRepo();
+    fixtures.push(git);
+    try {
+      const old = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: path.join(dir, "old.key") });
+      await old.secrets.create({ name: "UNREADABLE", value: "made-up-token-456" });
+      const h = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: path.join(dir, "secret.key") });
+      await h.secrets.create({ name: "JIRA_TOKEN", description: "Jira", value: "made-up-token-123" });
+
+      const secrets = [{ name: "JIRA_TOKEN", description: "Jira" }];
+      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets });
+      await h.repos.init(git.dir, { name: "r" } as never);
+      const ctx = await h.context.getContext(git.dir);
+      expect(ctx.managed).toBe(true);
+      expect(ctx.secrets).toEqual(secrets);
+    } finally {
+      await db.prisma.secret.deleteMany();
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it("recovers a worktree whose MCP process died: abandons it, errors its run, reopens and warns", async () => {
