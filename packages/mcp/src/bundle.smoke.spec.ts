@@ -50,10 +50,10 @@ type Content = Array<{ type: string; text?: string }>;
 const textOf = (r: unknown) => ((r as { content: Content }).content[0]!.text)!;
 
 describe("built stdio bundle", () => {
-  it("serves 24 tools, opens a session, and abandons it on disconnect while keeping the claim", async () => {
+  it("serves 25 tools, opens a session, and abandons it on disconnect while keeping the claim", async () => {
     const { client } = await spawnBundle(db.url);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
     expect(tools.map((t) => t.name).sort()).toEqual([...HARNESS_TOOL_NAMES].sort());
 
     const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
@@ -103,6 +103,6 @@ describe("built stdio bundle", () => {
     expect(list.isError).toBe(true);
     expect(textOf(list)).toContain("docker compose up -d harness-postgres");
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
   }, 60_000);
 });

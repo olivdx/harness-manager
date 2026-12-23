@@ -20,7 +20,7 @@ function deps(prisma: PrismaClient = db.prisma): HarnessDeps {
 function services(prisma: PrismaClient = db.prisma) {
   const d = deps(prisma);
   const repos = new RepoService(d);
-  return { repos, sessions: new SessionService(d), features: new FeatureService(d, new RunService(d), repos) };
+  return { repos, sessions: new SessionService(d), features: new FeatureService(d, new RunService(d, { values: async () => [] }), repos) };
 }
 
 interface Env {

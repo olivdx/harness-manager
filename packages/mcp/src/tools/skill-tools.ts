@@ -1,25 +1,12 @@
 import { z } from "zod";
 import { HarnessError } from "@harness/core";
-import { repoRoot, touchSession } from "./shared.js";
-import type { ToolContext, ToolDef } from "./types.js";
+import { repoRoot, touchIfOpen } from "./shared.js";
+import type { ToolDef } from "./types.js";
 
 const skillName = z
   .string()
   .min(1)
   .describe('The skill\'s name as harness_get_context lists it under `skills`, e.g. "superpowers:brainstorming".');
-
-/**
- * Skills are installed for the whole machine, so these tools need no registered repo and no session.
- * When the worktree has an open session the call still keeps it alive and shows up in its timeline.
- */
-async function touchIfOpen(ctx: ToolContext, root: string | undefined): Promise<void> {
-  try {
-    const { info, repo } = await ctx.harness.repos.resolve(await ctx.resolveRepoRoot(root));
-    if (repo) await touchSession(ctx, repo, info);
-  } catch {
-    // No resolvable worktree: the skill is still served.
-  }
-}
 
 export const skillTools: ToolDef[] = [
   {

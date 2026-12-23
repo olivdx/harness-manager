@@ -1,8 +1,14 @@
+import os from "node:os";
+import path from "node:path";
 import pg from "pg";
 import { testBaseUrl } from "./test-db.js";
 
-/** Vitest globalSetup: make sure the `harness_test` database exists. */
+/**
+ * Vitest globalSetup: make sure the `harness_test` database exists, and point the default secret key at a
+ * file that does not exist, so that no test uses the real one. Test workers inherit this environment.
+ */
 export default async function setup(): Promise<void> {
+  process.env.HARNESS_SECRET_KEY_FILE = path.join(os.tmpdir(), `hm-test-no-key-${process.pid}`, "secret.key");
   const admin = new URL(testBaseUrl());
   const dbName = decodeURIComponent(admin.pathname.slice(1));
   const hostPort = admin.host;

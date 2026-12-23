@@ -35,7 +35,7 @@ async function setup(opts: { ready?: boolean; checks?: unknown[] } = {}): Promis
   const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
   const repos = new RepoService(d);
   const sessions = new SessionService(d);
-  const runs = new RunService(d);
+  const runs = new RunService(d, { values: async () => [] });
   const features = new FeatureService(d, runs, repos);
   const checks = new ChecksService(d, runs, features, repos, sessions);
   let repo = await repos.init(git.dir, { name: "r" } as never);

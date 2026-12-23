@@ -4,8 +4,10 @@ import { currentBranch, headOf, isDirty } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
 import { execCommand, lastLines, type ExecResult } from "../runner/exec.js";
 import { acquireSlot, type Slot } from "../runner/queue.js";
+import { maskSecrets } from "../secrets/mask.js";
 import { recordEvent } from "./events.js";
 import { isPidAlive } from "./liveness.js";
+import type { SecretService } from "./secrets.js";
 
 export interface RunView {
   id: string;
@@ -40,6 +42,7 @@ const MAX_EVENT_NAME = 200;
 const SHUTDOWN_WAIT_MS = 5000;
 const MARK_ERROR_RETRY_MS = [0, 250, 1000];
 const EXITING = "harness process exiting";
+const WITHHELD = "harness: output withheld, secrets could not be loaded for masking";
 const LOST = "harness: run lost by its own process (no execution in flight; the database connection was probably interrupted)";
 
 /**
@@ -82,7 +85,10 @@ export class RunService {
   private readonly aborts = new Map<string, AbortController>();
   private shuttingDown = false;
 
-  constructor(private readonly deps: HarnessDeps) {}
+  constructor(
+    private readonly deps: HarnessDeps,
+    private readonly secrets: Pick<SecretService, "values">,
+  ) {}
 
   static timeoutFor(featureOrCheck: { timeoutSec?: number | null }): number {
     return featureOrCheck.timeoutSec ?? 600;
@@ -242,6 +248,17 @@ export class RunService {
     return r;
   }
 
+  /** The outputs with the user's secrets masked. Never rejects: what cannot be masked is withheld. */
+  private async masked(outputs: string[]): Promise<string[]> {
+    if (outputs.every((o) => o === "")) return outputs;
+    try {
+      const secrets = await this.secrets.values();
+      return outputs.map((o) => maskSecrets(o, secrets));
+    } catch {
+      return outputs.map((o) => (o === "" ? "" : WITHHELD));
+    }
+  }
+
   /** Never rejects. */
   private async execute(runId: string, req: StartRunRequest, signal: AbortSignal): Promise<void> {
     const { prisma, databaseUrl, maxParallelRuns, now } = this.deps;
@@ -258,10 +275,13 @@ export class RunService {
         });
         let status: RunStatus;
         let res: Partial<ExecResult> = {};
-        let errMsg = "";
+        /** Why the command could not run. */
+        let failure = "";
+        /** The harness's own words: kept when the output is withheld. */
+        let note = "";
         if (signal.aborted) {
           status = "error";
-          errMsg = `harness: ${EXITING}`;
+          note = `harness: ${EXITING}`;
         } else {
           await prisma.verificationRun.update({
             where: { id: runId },
@@ -277,23 +297,24 @@ export class RunService {
             });
             if (res.aborted) {
               status = "error";
-              errMsg = appendNote(res.stderrTail ?? "", `harness: ${EXITING}`);
+              note = `harness: ${EXITING}`;
             } else {
               status = res.timedOut ? "timed_out" : res.exitCode === 0 ? "passed" : "failed";
             }
           } catch (e) {
             status = "error";
-            errMsg = e instanceof Error ? e.message : String(e);
+            failure = e instanceof Error ? e.message : String(e);
           }
         }
+        const [stdout = "", stderr = ""] = await this.masked([res.stdoutTail ?? "", failure || (res.stderrTail ?? "")]);
         final = await prisma.verificationRun.update({
           where: { id: runId },
           data: {
             status,
             exitCode: res.exitCode ?? null,
             durationMs: res.durationMs ?? null,
-            stdoutTail: res.stdoutTail ?? "",
-            stderrTail: status === "error" ? errMsg : (res.stderrTail ?? ""),
+            stdoutTail: stdout,
+            stderrTail: note ? appendNote(stderr, note) : stderr,
             finishedAt: now(),
           },
         });

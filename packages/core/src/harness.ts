@@ -72,17 +72,17 @@ export function createHarness(opts: {
   const repos = new RepoService(deps);
   const sessions = new SessionService(deps);
   const knowledge = new KnowledgeService(deps);
-  const runs = new RunService(deps);
+  const secrets = new SecretService(deps, new SecretCipher(opts.secretKeyFile ?? defaultSecretKeyFile()));
+  const runs = new RunService(deps, secrets);
   const features = new FeatureService(deps, runs, repos);
   const checks = new ChecksService(deps, runs, features, repos, sessions);
-  const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks);
+  const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
   const read = new ReadService(deps);
   const skills = new SkillService(
     deps,
     opts.skillFetcher ?? new GitSkillFetcher(),
     new SkillMirror(opts.skillsDir ?? defaultSkillsDir()),
   );
-  const secrets = new SecretService(deps, new SecretCipher(opts.secretKeyFile ?? defaultSecretKeyFile()));
   return {
     prisma: opts.prisma,
     repos,
