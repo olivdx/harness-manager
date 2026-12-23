@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HarnessError, recordEvent, withDbErrors } from "@harness/core";
+import { findSecret, HarnessError, recordEvent, withDbErrors } from "@harness/core";
 import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 
 export type { ToolContext, ToolDef, ToolOutcome, ToolResult } from "./types.js";
@@ -19,6 +19,17 @@ function validationText(name: string, issues: z.ZodIssue[]): string {
     why,
     fix: `Fix the listed fields and call ${name} again.`,
   }).toAgentText();
+}
+
+/** The secret whose value is in `args`, else null; also null when secrets cannot be loaded. */
+async function secretIn(args: Record<string, unknown>, ctx: ToolContext): Promise<string | null> {
+  const { repoRoot: _repoRoot, ...rest } = args;
+  if (Object.keys(rest).length === 0) return null;
+  try {
+    return findSecret(rest, await ctx.harness.secrets.values());
+  } catch {
+    return null;
+  }
 }
 
 export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -43,6 +54,20 @@ export async function invokeTool(defs: ToolDef[], name: string, rawArgs: unknown
     const { repoRoot: _repoRoot, ...rest } = args;
     const refined = def.refine.safeParse(rest);
     if (!refined.success) return text(validationText(name, refined.error.issues), true);
+  }
+
+  // What tools receive is stored and shown on the dashboard: features, docs, notes, handoffs, events.
+  const secret = await secretIn(args, ctx);
+  if (secret) {
+    return text(
+      new HarnessError({
+        code: "VALIDATION",
+        error: `The input contains the value of secret ${secret}`,
+        why: "The harness stores what tools receive, and a secret's value must not be stored outside the Secrets page.",
+        fix: `Call ${name} again without the value: write the name ${secret} instead, and let a command read the value from an environment variable.`,
+      }).toAgentText(),
+      true,
+    );
   }
 
   let sessionId: string | undefined;

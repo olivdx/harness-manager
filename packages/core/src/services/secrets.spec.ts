@@ -1,9 +1,10 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HarnessError } from "../errors.js";
 import { createHarness, type Harness } from "../harness.js";
+import { SecretCipher } from "../secrets/cipher.js";
 import { createTestDb, type TestDb } from "../testing/index.js";
 
 const VALUE = "made-up-token-123";
@@ -105,6 +106,39 @@ describe("SecretService", () => {
     now = new Date("2026-12-24T01:02:03.000Z");
     await harness.secrets.reveal("A", "meyfi-service");
     expect((await harness.secrets.list())[0]).toMatchObject({ lastUsedAt: now, lastUsedIn: "meyfi-service", updatedAt });
+  });
+
+  it("an edit while a value is being revealed keeps its own time", async () => {
+    await harness.secrets.create({ name: "JIRA_TOKEN", value: VALUE });
+    const edited = new Date("2030-01-01T00:00:00.000Z");
+    const open = vi.spyOn(SecretCipher.prototype, "open").mockImplementationOnce(async () => {
+      await db.prisma.secret.update({ where: { name: "JIRA_TOKEN" }, data: { description: "new", updatedAt: edited } });
+      return VALUE;
+    });
+    try {
+      expect((await harness.secrets.reveal("JIRA_TOKEN", "app")).value).toBe(VALUE);
+    } finally {
+      open.mockRestore();
+    }
+    expect(await db.prisma.secret.findUniqueOrThrow({ where: { name: "JIRA_TOKEN" } })).toMatchObject({
+      description: "new",
+      updatedAt: edited,
+      lastUsedIn: null,
+    });
+  });
+
+  it("updating a secret deleted meanwhile is NOT_FOUND", async () => {
+    await harness.secrets.create({ name: "JIRA_TOKEN", value: VALUE });
+    const real = SecretCipher.prototype.seal;
+    const seal = vi.spyOn(SecretCipher.prototype, "seal").mockImplementationOnce(async function (this: SecretCipher, name, value) {
+      await db.prisma.secret.deleteMany();
+      return real.call(this, name, value);
+    });
+    try {
+      expect((await failure(harness.secrets.update("JIRA_TOKEN", { value: "second-value" }))).code).toBe("NOT_FOUND");
+    } finally {
+      seal.mockRestore();
+    }
   });
 
   it("names the existing secrets when one is unknown", async () => {

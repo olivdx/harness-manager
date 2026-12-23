@@ -354,7 +354,7 @@ export async function send<T>(method: "POST" | "DELETE", path: string, body?: un
   }
   if (!res.ok) {
     const parts = await errorParts(res);
-    const message = parts.fix ? `${parts.error} ${parts.fix}` : parts.error;
+    const message = parts.fix ? `${parts.error.replace(/\.$/, "")}. ${parts.fix}` : parts.error;
     throw new ApiError(res.status, url, message);
   }
   if (res.status === 204) return null;

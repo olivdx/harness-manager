@@ -63,21 +63,28 @@ export class SecretCipher {
     }
   }
 
+  private unusable(why: string): HarnessError {
+    return new HarnessError({
+      code: "INVALID_STATE",
+      error: "The secret key file is not usable",
+      why,
+      fix: "Make the file readable, restore it from your copy, or move it away to start with a new key; secrets saved with the old key must then be entered again.",
+    });
+  }
+
   /** Encrypts `value` for the secret `name`, creating the key file when there is none. */
   async seal(name: string, value: string): Promise<Sealed> {
-    let key = await this.readKey();
-    if (key === "missing") {
-      await this.createKey();
+    let key: Buffer | "missing" | "invalid";
+    try {
       key = await this.readKey();
+      if (key === "missing") {
+        await this.createKey();
+        key = await this.readKey();
+      }
+    } catch (e) {
+      throw this.unusable(`${this.keyFile} cannot be read or created (${(e as NodeJS.ErrnoException).code ?? "unknown error"}).`);
     }
-    if (typeof key === "string") {
-      throw new HarnessError({
-        code: "INVALID_STATE",
-        error: "The secret key file is not usable",
-        why: `${this.keyFile} does not hold a 32-byte key in base64.`,
-        fix: "Restore the file from your copy, or move it away to start with a new key; secrets saved with the old key must then be entered again.",
-      });
-    }
+    if (typeof key === "string") throw this.unusable(`${this.keyFile} does not hold a 32-byte key in base64.`);
     const iv = randomBytes(IV_BYTES);
     const cipher = createCipheriv(ALGORITHM, key, iv, { authTagLength: TAG_BYTES }).setAAD(Buffer.from(name, "utf8"));
     const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
@@ -89,7 +96,10 @@ export class SecretCipher {
     };
   }
 
-  /** The value, or null when it cannot be opened: no key, another key, another name, or changed data. */
+  /**
+   * The value, or null when it cannot be opened: no key, another key, another name, or changed data.
+   * Rejects when the key file is there but cannot be read, so that masking withholds the output.
+   */
   async open(name: string, sealed: Sealed): Promise<string | null> {
     const key = await this.readKey();
     if (typeof key === "string" || keyIdOf(key) !== sealed.keyId) return null;
@@ -103,9 +113,9 @@ export class SecretCipher {
     }
   }
 
-  /** The id of the key in place, or null without a usable one. Never creates the file. */
+  /** The id of the key in place, or null without a usable one. Never creates the file, never rejects. */
   async currentKeyId(): Promise<string | null> {
-    const key = await this.readKey();
+    const key = await this.readKey().catch(() => "invalid" as const);
     return typeof key === "string" ? null : keyIdOf(key);
   }
 }

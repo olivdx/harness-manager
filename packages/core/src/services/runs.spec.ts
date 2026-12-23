@@ -282,6 +282,35 @@ describe("RunService", () => {
       expect(run.stderrTail).not.toContain(VALUE);
     }, 60_000);
 
+    it("are masked when changed, deleted or unreadable by the end of the run", async () => {
+      const { repo, git } = await newRepo();
+      for (const after of [[{ name: "JIRA", value: "a-newer-token-456" }], []]) {
+        const loads = [[{ name: "JIRA", value: VALUE }], after];
+        const run = await service({ values: async () => loads.shift()! }).runToCompletion(check(repo, git, print));
+        expect(run).toMatchObject({ status: "passed", stdoutTail: "out ***JIRA*** end", stderrTail: "err ***JIRA*** end" });
+      }
+    }, 60_000);
+
+    it("are masked when added during the run", async () => {
+      const { repo, git } = await newRepo();
+      const loads = [[], [{ name: "JIRA", value: VALUE }]];
+      const run = await service({ values: async () => loads.shift()! }).runToCompletion(check(repo, git, print));
+      expect(run.stdoutTail).toBe("out ***JIRA*** end");
+    }, 60_000);
+
+    it("withholds the output when only one of the two loads fails", async () => {
+      const { repo, git } = await newRepo();
+      for (const failing of [1, 2]) {
+        let n = 0;
+        const values = async () => {
+          if (++n === failing) throw new Error("no key");
+          return [{ name: "JIRA", value: VALUE }];
+        };
+        const run = await service({ values }).runToCompletion(check(repo, git, print));
+        expect(run).toMatchObject({ status: "passed", stdoutTail: WITHHELD, stderrTail: WITHHELD });
+      }
+    }, 60_000);
+
     it("withholds the output, not the result, when secrets cannot be loaded", async () => {
       const { repo, git } = await newRepo();
       const broken = {

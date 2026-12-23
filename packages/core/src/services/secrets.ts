@@ -3,7 +3,7 @@ import type { Secret } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
 import { parseInput, SecretInputSchema, SecretPatchSchema, type SecretInput, type SecretPatch } from "../schemas/index.js";
 import type { SecretCipher } from "../secrets/cipher.js";
-import { isUniqueViolation } from "./db-errors.js";
+import { isMissingRow, isUniqueViolation } from "./db-errors.js";
 
 /** A secret as lists show it: never its value. */
 export interface SecretView {
@@ -57,11 +57,16 @@ export class SecretService {
     const { description, value } = parseInput(SecretPatchSchema, raw, "secret");
     await this.find(name);
     const sealed = value === undefined ? {} : await this.cipher.seal(name, value);
-    const row = await this.deps.prisma.secret.update({
-      where: { name },
-      data: { ...(description === undefined ? {} : { description }), ...sealed },
-    });
-    return view(row, await this.cipher.currentKeyId());
+    try {
+      const row = await this.deps.prisma.secret.update({
+        where: { name },
+        data: { ...(description === undefined ? {} : { description }), ...sealed },
+      });
+      return view(row, await this.cipher.currentKeyId());
+    } catch (e) {
+      if (isMissingRow(e)) throw await this.unknown(name); // deleted meanwhile
+      throw e;
+    }
   }
 
   async remove(name: string): Promise<void> {
@@ -81,9 +86,10 @@ export class SecretService {
         fix: "Ask the user to enter its value again on the dashboard's Secrets page.",
       });
     }
-    // Using a secret is not an edit: updatedAt keeps its value. updateMany: it may have been deleted meanwhile.
+    // Using a secret is not an edit: updatedAt keeps its value. When the secret was edited or deleted
+    // meanwhile, nothing matches and this use is not recorded.
     await this.deps.prisma.secret.updateMany({
-      where: { name },
+      where: { name, updatedAt: row.updatedAt },
       data: { lastUsedAt: this.deps.now(), lastUsedIn: usedIn, updatedAt: row.updatedAt },
     });
     return { name, description: row.description, value };
