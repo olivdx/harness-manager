@@ -1,4 +1,4 @@
-// Typed client for the read-only Harness API (packages/api), which serves core's read model
+// Typed client for the Harness API (packages/api), which serves core's read model
 // (packages/core/src/services/read.ts). Types mirror it with dates as ISO strings.
 //
 // Rule for pages and layouts: anything that calls these fetchers must be rendered per request,
@@ -260,10 +260,10 @@ export class ApiUnreachableError extends Error {
   }
 }
 
-/** How long one Skill API write may take: it can clone a GitHub repo and store every file of a source. */
+/** How long one API write may take: a skill install can clone a GitHub repo and store every file of a source. */
 export const API_WRITE_TIMEOUT_MS = 150_000;
 
-/** A Skill API write that got no answer within API_WRITE_TIMEOUT_MS: the server may still be working on it. */
+/** An API write that got no answer within API_WRITE_TIMEOUT_MS: the server may still be working on it. */
 export class ApiWriteTimeoutError extends ApiUnreachableError {
   constructor(url: string, options?: { cause?: unknown }) {
     super(url, options);
@@ -334,7 +334,7 @@ async function errorParts(res: Response): Promise<{ error: string; fix?: string 
 }
 
 /**
- * POST or DELETE against the Skill API, which may clone a repo first: it waits API_WRITE_TIMEOUT_MS and a
+ * POST or DELETE against the API. A skill write may clone a repo first, so it waits API_WRITE_TIMEOUT_MS and a
  * timeout is ApiWriteTimeoutError. Otherwise the same error classes as `get`. A 204 response yields null.
  */
 export async function send<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T | null> {
@@ -459,3 +459,18 @@ export const skillSources = () => get<SkillSource[]>("/skills/sources");
 export const skillEntry = (sourceId: string, dir: string) =>
   get<SkillEntry>(`/skills/sources/${seg(sourceId)}/entry?dir=${seg(dir)}`);
 export const installedSkills = () => get<InstalledSkillSummary[]>("/skills");
+
+/** A secret as GET /secrets returns it. No API route returns its value. */
+export interface SecretView {
+  name: string;
+  description: string;
+  /** False when this machine no longer has the key it was saved with: enter the value again. */
+  readable: boolean;
+  lastUsedAt: IsoDate | null;
+  /** Repo name, or the folder of an unregistered repo. */
+  lastUsedIn: string | null;
+  createdAt: IsoDate;
+  updatedAt: IsoDate;
+}
+
+export const secrets = () => get<SecretView[]>("/secrets");

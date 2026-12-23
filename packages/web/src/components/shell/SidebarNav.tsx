@@ -10,6 +10,7 @@ import {
   FileText,
   GitMerge,
   History,
+  KeyRound,
   LayoutGrid,
   ListChecks,
   Scale,
@@ -58,6 +59,7 @@ const GROUPS: Group[] = [
       { label: "Decisions", icon: Scale, path: "/decisions", repo: true },
       { label: "Agents", icon: Bot, path: "/agents", repo: true },
       { label: "Marketplace", icon: Store, path: "/marketplace" },
+      { label: "Secrets", icon: KeyRound, path: "/secrets" },
     ],
   },
   {

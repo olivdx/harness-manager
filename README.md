@@ -1,6 +1,6 @@
 # Harness Manager
 
-A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through the harness MCP server**, a host process that serves MCP over HTTP at `http://127.0.0.1:4000/mcp`. State lives in Postgres. A read-only API and a dark live dashboard show what every agent is doing.
+A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through the harness MCP server**, a host process that serves MCP over HTTP at `http://127.0.0.1:4000/mcp`. State lives in Postgres. An API and a dark live dashboard show what every agent is doing; the API writes only skills (`/skills`) and secrets (`/secrets`).
 
 Managed repos stay free of AI traces: no `AGENTS.md`, `CLAUDE.md`, plan files or `.harness/` directory, and no AI commit trailers (the handoff trace guard flags them).
 
@@ -22,7 +22,7 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 │   ├─ /mcp   claims tasks atomically (Postgres transaction)                    │
 │   │         runs verify / checks in the right worktree (shared queue)         │
 │   │         records session events and heartbeats                             │
-│   └─ GET    read-only dashboard API                                           │
+│   └─ API    dashboard: GET, plus writes on /skills and /secrets               │
 │                          │ postgresql://localhost:5434                        │
 │  ┌──────────── Docker ───▼──────────────────────────────────────────────────┐ │
 │  │  harness-postgres (volume harness_pg_data)                               │ │
@@ -229,12 +229,14 @@ A normal merge is detected by ancestry. A **squash merge is not detected**, so a
 
 ## Dashboard
 
-Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API (GET only) is served by the host server at <http://127.0.0.1:4000>.
+Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API is served by the host server at <http://127.0.0.1:4000>. Its routes are GET, except the ones that write `/skills` and `/secrets`.
 
 | Page | Shows |
 | --- | --- |
 | `/` | All repos: status, done/total tasks, agents, ready to merge |
 | `/live` | Running agents (worktree, branch, task), paused or orphaned claims, and queued/running commands |
+| `/marketplace` | Skill sources: install, update and remove skills |
+| `/secrets` | Secrets agents can read: add, edit, delete, last use. Values are never shown |
 | `/repos/[id]` | Repo overview: stats, verification-run chart, tasks table, Live panel |
 | `/repos/[id]/tasks` | Task board by status |
 | `/repos/[id]/merge` | Ready to merge: branch, commit, diff stat, verify output |
@@ -265,7 +267,7 @@ pnpm build     # nx run-many -t build
 pnpm docs:prompts   # regenerate docs/HARNESS_PROMPTS.md after editing prompts.ts
 ```
 
-Packages: `packages/core` (domain logic), `packages/mcp` (MCP tools and prompts, plus the stdio fallback bundle), `packages/api` (Fastify, read-only API), `packages/server` (host process: API + MCP over HTTP), `packages/web` (Next.js dashboard). The test `prompts-doc.spec.ts` fails if `docs/HARNESS_PROMPTS.md` is out of date.
+Packages: `packages/core` (domain logic), `packages/mcp` (MCP tools and prompts, plus the stdio fallback bundle), `packages/api` (Fastify, dashboard API), `packages/server` (host process: API + MCP over HTTP), `packages/web` (Next.js dashboard). The test `prompts-doc.spec.ts` fails if `docs/HARNESS_PROMPTS.md` is out of date.
 
 ## Troubleshooting
 

@@ -81,7 +81,7 @@ describe("SidebarNav", () => {
     expect(help).toHaveAttribute("rel", "noreferrer");
   });
 
-  it("enables Marketplace without an active repo and places it under Knowledge", () => {
+  it("enables Marketplace and Secrets without an active repo, last under Knowledge", () => {
     render(<SidebarNav />);
     const marketplace = screen.getByRole("link", { name: "Marketplace" });
     expect(marketplace).toHaveAttribute("href", "/marketplace");
@@ -92,7 +92,8 @@ describe("SidebarNav", () => {
     const labels = within(group)
       .getAllByRole("link")
       .map((el) => el.textContent);
-    expect(labels.at(-1)).toBe("Marketplace");
+    expect(labels.slice(-2)).toEqual(["Marketplace", "Secrets"]);
+    expect(within(group).getByRole("link", { name: "Secrets" })).toHaveAttribute("href", "/secrets");
   });
 });
 
