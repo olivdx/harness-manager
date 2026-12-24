@@ -63,6 +63,7 @@ describe("skills in harness_get_context", () => {
     const ctxResult = json(await call("harness_get_context", { repoRoot: f.dir }));
     expect(ctxResult.managed).toBe(false);
     expect(ctxResult.skills).toEqual([{ name: "kit:alpha", description: "Alpha skill" }]);
+    expect(ctxResult.skillSources).toEqual([]);
   });
 
   it("lists installed skills for a registered repo", async () => {
@@ -70,6 +71,7 @@ describe("skills in harness_get_context", () => {
     const ctxResult = json(await call("harness_get_context", { repoRoot: f.dir }));
     expect(ctxResult.managed).toBe(true);
     expect(ctxResult.skills).toEqual([{ name: "kit:alpha", description: "Alpha skill" }]);
+    expect(ctxResult.skillSources).toEqual([]);
   });
 });
 
@@ -103,6 +105,18 @@ describe("harness_get_skill", () => {
   });
 });
 
+describe("harness_search_skills", () => {
+  it("finds installed skills by keyword, without a repo", async () => {
+    const r = await call("harness_search_skills", { query: "alpha" });
+    expect(r.isError).toBeUndefined();
+    expect(json(r)).toEqual({ skills: [{ name: "kit:alpha", description: "Alpha skill" }], total: 1 });
+  });
+
+  it("filters by source", async () => {
+    expect(json(await call("harness_search_skills", { query: "alpha", source: "other" }))).toEqual({ skills: [], total: 0 });
+  });
+});
+
 describe("harness_get_skill_file", () => {
   it("returns a text file", async () => {
     const r = await call("harness_get_skill_file", { name: "kit:alpha", path: "scripts/run.sh" });
@@ -122,6 +136,7 @@ describe("skill rules", () => {
     for (const rules of [OPERATING_RULES, UNMANAGED_RULES]) {
       expect(rules).toContain("## Skills");
       expect(rules).toContain("harness_get_skill_file");
+      expect(rules).toContain("harness_search_skills");
       expect(rules).toContain("superpowers:brainstorming");
       expect(rules).toContain("an agent role's instructions");
     }

@@ -184,7 +184,7 @@ In Claude Code they appear as `/mcp__harness__<name>`. For clients without promp
 
 ### Tools
 
-`harness_init`, `harness_get_context`, `harness_check_readiness`, `harness_update_config`, `harness_relink`, `harness_run_checks`, `harness_upsert_feature`, `harness_list_features`, `harness_claim_task`, `harness_release_task`, `harness_verify_feature`, `harness_reopen_feature`, `harness_mark_merged`, `harness_handoff`, `harness_update_notes`, `harness_add_decision`, `harness_list_decisions`, `harness_upsert_agent`, `harness_save_doc`, `harness_get_doc`, `harness_list_docs`, `harness_get_run`, `harness_get_skill`, `harness_get_skill_file`, `harness_get_secret`.
+`harness_init`, `harness_get_context`, `harness_check_readiness`, `harness_update_config`, `harness_relink`, `harness_run_checks`, `harness_upsert_feature`, `harness_list_features`, `harness_claim_task`, `harness_release_task`, `harness_verify_feature`, `harness_reopen_feature`, `harness_mark_merged`, `harness_handoff`, `harness_update_notes`, `harness_add_decision`, `harness_list_decisions`, `harness_upsert_agent`, `harness_save_doc`, `harness_get_doc`, `harness_list_docs`, `harness_get_run`, `harness_search_skills`, `harness_get_skill`, `harness_get_skill_file`, `harness_get_secret`.
 
 `harness_get_context` lists the names and descriptions of your secrets, in every repo. `harness_get_secret` returns a value; agents cannot add, change or delete secrets. Values of 8 characters or more are replaced by `***NAME***` in the stored output of verify and check runs.
 

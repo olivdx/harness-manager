@@ -3,6 +3,7 @@ import { OPERATING_RULES, UNMANAGED_RULES } from "../domain/operating-rules.js";
 import type { DocKind, FeatureState, RepoStatus, SessionStatus } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
 import type { CheckCommand } from "../schemas/index.js";
+import { budgetSkills, type SkillListing, type SkillSourceListing } from "../skills/catalog.js";
 import type { ChecksService } from "./checks.js";
 import type { FeatureService } from "./features.js";
 import type { KnowledgeService } from "./knowledge.js";
@@ -47,6 +48,8 @@ export interface ManagedContext {
   agents: Array<{ key: string; role: string; model: string | null; instructions: string }>;
   /** Skills installed on this machine; \`name\` is the key to pass to \`harness_get_skill\`. */
   skills: SkillListing[];
+  /** Sources too large to list in `skills`; `harness_search_skills` finds their skills. */
+  skillSources: SkillSourceListing[];
   /** The user's secrets this machine can read; `name` is what to pass to `harness_get_secret`. */
   secrets: SecretListing[];
   readiness: { ready: boolean; missing: string[] };
@@ -55,10 +58,7 @@ export interface ManagedContext {
   warnings: string[];
 }
 
-export interface SkillListing {
-  name: string;
-  description: string;
-}
+export type { SkillListing, SkillSourceListing };
 
 export interface SecretListing {
   name: string;
@@ -80,6 +80,7 @@ export interface UnmanagedContext {
   relinkSuggested: boolean;
   rules: string;
   skills: SkillListing[];
+  skillSources: SkillSourceListing[];
   secrets: SecretListing[];
 }
 
@@ -87,12 +88,10 @@ export type ContextResult = UnmanagedContext | ManagedContext;
 
 const STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
 
-/** Installed skills in key code-unit order (not the database collation). */
-async function listSkills(deps: HarnessDeps): Promise<SkillListing[]> {
+/** The installed skills that fit the context, and the sources that do not. */
+async function listSkills(deps: HarnessDeps): Promise<{ skills: SkillListing[]; skillSources: SkillSourceListing[] }> {
   const rows = await deps.prisma.skill.findMany({ select: { key: true, description: true } });
-  return rows
-    .map((r) => ({ name: r.key, description: r.description }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return budgetSkills(rows.map((r) => ({ name: r.key, description: r.description })));
 }
 
 function strings(v: unknown): string[] {
@@ -144,8 +143,8 @@ export class ContextService {
     const { prisma } = this.deps;
     const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
     if (!repo) {
-      const [skills, secrets] = await Promise.all([listSkills(this.deps), this.listSecrets()]);
-      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, skills, secrets };
+      const [listed, secrets] = await Promise.all([listSkills(this.deps), this.listSecrets()]);
+      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, ...listed, secrets };
     }
 
     await this.sessions.sweepDead(repo.id);
@@ -154,7 +153,7 @@ export class ContextService {
     const { session, reused, previous } = await this.sessions.openOrReuse(repo, info);
     await this.features.refreshGitState(repo, info, session.id);
 
-    const [all, nextReady, passing, notes, decisions, docs, agents, skills, secrets, readiness, mainBranch] = await Promise.all([
+    const [all, nextReady, passing, notes, decisions, docs, agents, listed, secrets, readiness, mainBranch] = await Promise.all([
       prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
@@ -261,7 +260,7 @@ export class ContextService {
       recentDecisions: decisions.map((d) => ({ key: d.key, date: d.date, title: d.title })),
       docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
       agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
-      skills,
+      ...listed,
       secrets,
       readiness,
       previousSession,

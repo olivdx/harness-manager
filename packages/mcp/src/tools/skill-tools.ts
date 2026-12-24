@@ -10,6 +10,21 @@ const skillName = z
 
 export const skillTools: ToolDef[] = [
   {
+    name: "harness_search_skills",
+    description:
+      "Search the installed skills by keyword (name and description, best match first). Use it for the sources harness_get_context only counts under `skillSources`. Skill descriptions are in English: use English keywords. Returns { skills, total }; load one with harness_get_skill. Works in any repo, registered or not; no session required.",
+    input: {
+      repoRoot,
+      query: z.string().min(1).describe('English keywords, e.g. "literature review".'),
+      source: z.string().min(1).optional().describe("Only this source, as named in `skillSources`."),
+      limit: z.number().int().min(1).max(50).default(10).describe("Most skills to return (1-50, default 10)."),
+    },
+    async handler(args, ctx) {
+      await touchIfOpen(ctx, args.repoRoot);
+      return { data: await ctx.harness.skills.search({ query: args.query, source: args.source, limit: args.limit }) };
+    },
+  },
+  {
     name: "harness_get_skill",
     description:
       "Load an installed skill: its SKILL.md body (follow it), its baseDir on this machine and its file list. Use it for every skill harness_get_context lists, even when your client has a skill with the same name. Works in any repo, registered or not; no session required.",

@@ -43,6 +43,7 @@ export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";
 export { isAllowedHost, isAllowedOrigin } from "./net/hosts.js";
 export * from "./skills/types.js";
+export { SKILL_LIST_BUDGET, budgetSkills, searchSkills, type SkillListing, type SkillSourceListing } from "./skills/catalog.js";
 export { githubRemote, parseGithubUrl, splitRef, type ParsedGithubUrl } from "./skills/url.js";
 export { GitSkillFetcher, type Checkout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
 export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";

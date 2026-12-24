@@ -46,7 +46,7 @@ describe("ContextService.getContext", () => {
     fixtures.push(git);
     const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
     const ctx = await h.context.getContext(git.dir);
-    expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES, skills: [], secrets: [] });
+    expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES, skills: [], skillSources: [], secrets: [] });
     // Spec §12.3: the no-trace rules reach agents in every repo, registered or not.
     if (ctx.managed) throw new Error("unexpected");
     expect(ctx.rules).toContain(NO_TRACE_RULES);
