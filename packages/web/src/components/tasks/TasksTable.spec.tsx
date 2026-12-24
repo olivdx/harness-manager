@@ -22,6 +22,7 @@ function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior"
     description: null,
     verification: "pnpm test",
     dependsOn: [],
+    requiredSkills: [],
     claimWorktree: null,
     claimBranch: null,
     pauseNote: null,

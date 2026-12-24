@@ -12,6 +12,7 @@ import type {
   VerificationRun,
 } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
+import { skillKeys } from "./required-skills.js";
 
 /** Live status of an open session. */
 export type SessionLiveStatus = "working" | "running_check" | "quiet";
@@ -114,6 +115,7 @@ export interface FeatureRow {
   verification: string;
   state: FeatureState;
   dependsOn: string[];
+  requiredSkills: string[];
   claimWorktree: string | null;
   claimBranch: string | null;
   pauseNote: string | null;
@@ -369,6 +371,7 @@ export class ReadService {
         verification: f.verification,
         state: f.state,
         dependsOn: strings(f.dependsOn),
+        requiredSkills: skillKeys(f.requiredSkills),
         claimWorktree: f.claimWorktree,
         claimBranch: f.claimBranch,
         pauseNote: f.pauseNote,

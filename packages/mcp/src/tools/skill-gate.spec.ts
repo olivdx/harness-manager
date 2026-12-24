@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHarness, GitSkillFetcher, type Harness } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
+import { PROMPTS } from "../prompts.js";
 import { ALL_TOOLS } from "./index.js";
 import { invokeTool } from "./run-tool.js";
 import type { ToolContext } from "./types.js";
@@ -186,6 +187,36 @@ describe("declaring required skills", () => {
     expect(await edits()).toBe(0);
     expect((await upsert(wt, { requiredSkills: [] })).requiredSkills).toEqual([]);
     expect(await edits()).toBe(1);
+  });
+});
+
+describe("review fixes", () => {
+  it("the start prompt tells an agent that resumes a claim to load its skills", () => {
+    const start = PROMPTS.find((p) => p.name === "harness-start")!.render({});
+    const resume = start.split("\n").find((l) => l.startsWith("2."))!;
+    expect(resume).toContain("claim.requiredSkills");
+    expect(resume).toContain("harness_get_skill");
+  });
+
+  it("an edit that omits the list does not undo a concurrent change to it", async () => {
+    const { repoId, wt } = await setup();
+    await upsert(wt);
+    const stale = await db.prisma.feature.findFirstOrThrow({ where: { repoId } });
+    const session = await db.prisma.session.findFirstOrThrow({ where: { repoId, status: "open" } });
+    await upsert(wt, { requiredSkills: ["kit:alpha"] });
+    // The edit was validated against the row as it was before that change.
+    const features = harness.features as unknown as {
+      applyEdit(existing: unknown, input: unknown, session: unknown, attempt: number): Promise<{ requiredSkills: unknown }>;
+    };
+    const edited = await features.applyEdit(stale, { key: "F01", behavior: "new", verification: PASS }, session, 1);
+    expect(edited.requiredSkills).toEqual(["kit:alpha"]);
+  });
+
+  it("a config change that omits the default keeps it, and the tool says it can set it", async () => {
+    const { wt } = await setup({ requiredSkills: ["kit:alpha"] });
+    const repo = await ok("harness_update_config", { repoRoot: wt, description: "d" });
+    expect(repo.requiredSkills).toEqual(["kit:alpha"]);
+    expect(ALL_TOOLS.find((t) => t.name === "harness_update_config")!.description).toContain("required skills");
   });
 });
 

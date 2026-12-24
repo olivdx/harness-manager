@@ -131,8 +131,8 @@ export class FeatureService {
     const dependsOn = input.dependsOn ?? deps_(existing);
     const verificationChanged = existing.verification !== input.verification;
     const storedSkills = skillKeys(existing.requiredSkills);
-    const requiredSkills = input.requiredSkills === undefined ? storedSkills : skillKeys(input.requiredSkills);
-    const skillsChanged = JSON.stringify(requiredSkills) !== JSON.stringify(storedSkills);
+    const requiredSkills = input.requiredSkills === undefined ? undefined : skillKeys(input.requiredSkills);
+    const skillsChanged = requiredSkills !== undefined && JSON.stringify(requiredSkills) !== JSON.stringify(storedSkills);
     const { count } = await prisma.feature.updateMany({
       where: { id: existing.id, state: existing.state },
       data: {
@@ -140,7 +140,7 @@ export class FeatureService {
         ...(input.description !== undefined ? { description: descriptionOf(input.description) } : {}),
         verification: input.verification,
         dependsOn: dependsOn as Prisma.InputJsonValue,
-        requiredSkills,
+        ...(requiredSkills !== undefined ? { requiredSkills } : {}),
         ...(input.timeoutSec !== undefined ? { timeoutSec: input.timeoutSec } : {}),
         ...(input.exclusive !== undefined ? { exclusive: input.exclusive } : {}),
         ...(existing.state === "blocked" && input.blockedReason ? { blockedReason: input.blockedReason } : {}),

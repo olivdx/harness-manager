@@ -104,6 +104,8 @@ export interface FeatureRow {
   verification: string;
   state: FeatureState;
   dependsOn: string[];
+  /** Skills the agent must load before the task can be verified. */
+  requiredSkills: string[];
   claimWorktree: string | null;
   claimBranch: string | null;
   pauseNote: string | null;

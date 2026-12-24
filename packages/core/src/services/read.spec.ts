@@ -275,6 +275,7 @@ describe("features / timeline / session / run", () => {
     const f = await feat(repo.id, "passing", {
       description: "- [ ] Step 1",
       dependsOn: ["F0"],
+      requiredSkills: ["kit:alpha"],
       verificationEditedAt: NOW,
       passedRunId: passed.id,
     });
@@ -285,6 +286,7 @@ describe("features / timeline / session / run", () => {
     expect(fr.verificationEdited).toBe(true);
     expect(fr.description).toBe("- [ ] Step 1");
     expect(fr.dependsOn).toEqual(["F0"]);
+    expect(fr.requiredSkills).toEqual(["kit:alpha"]);
     expect(fr.passedRun).toEqual({ id: passed.id, commitSha: "abc", branch: "b", diffStat: { files: 2, insertions: 5, deletions: 1 } });
     expect(fr.lastRun).toMatchObject({ id: passed.id, status: "passed", durationMs: 40 });
     const gr = rows.find((r) => r.id === g.id)!;
