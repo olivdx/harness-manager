@@ -69,7 +69,7 @@ export const RepoConfigInputSchema = z.object({
     .default([])
     .describe("Skills (source:name) required by default for new features: agents must load them before verifying."),
 });
-export type RepoConfigInput = z.infer<typeof RepoConfigInputSchema>;
+export type RepoConfigInput = z.input<typeof RepoConfigInputSchema>;
 
 // partial() wraps each field in optional, so defaults are not applied to absent fields.
 export const RepoConfigPatchSchema = RepoConfigInputSchema.partial();
