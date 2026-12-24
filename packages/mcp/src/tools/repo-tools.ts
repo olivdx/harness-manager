@@ -26,7 +26,7 @@ export const repoTools: ToolDef[] = [
   {
     name: "harness_update_config",
     description:
-      "Change the repo's config (description, constraints, check commands, main branch, debug patterns, trace guard). Requires a registered repo and an open session: call harness_get_context first.",
+      "Change the repo's config (description, constraints, check commands, main branch, debug patterns, trace guard, default required skills of new features). Requires a registered repo and an open session: call harness_get_context first.",
     input: { repoRoot, ...RepoConfigPatchSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...patch } = args;

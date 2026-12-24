@@ -47,7 +47,7 @@ export const PROMPTS: PromptDef[] = [
     render: () => `Start a harness session. ${EVERY_CALL} The one exception is step 4, which passes the main checkout's path instead.
 
 1. Call \`harness_get_context\` with \`repoRoot\` set to this worktree's absolute path.
-2. If this worktree already holds a claim, continue it: read \`pauseNote\` for where the last session stopped.
+2. If this worktree already holds a claim, continue it: load every skill in \`claim.requiredSkills\` with \`harness_get_skill\`, and read \`pauseNote\` for where the last session stopped.
 3. Otherwise call \`harness_claim_task\` to take the next ready task.
 4. After the user merges anything, call \`harness_get_context\` with \`repoRoot\` set to the main checkout's absolute path (this opens its session), then call \`harness_run_checks\` with that same \`repoRoot\` to confirm main is still green.
 5. Do not merge anything yourself.`,

@@ -36,7 +36,7 @@ export const DEFAULT_AGENTS: AgentInput[] = [
       "- superpowers:verification-before-completion before claiming done",
       "Rules:",
       "- Start with harness_get_context, then claim one task with harness_claim_task (WIP=1, non-main branch).",
-      "- After claiming, load every skill in the task's requiredSkills with harness_get_skill.",
+      "- After claiming a task, or resuming one in a new session, load every skill in its requiredSkills with harness_get_skill.",
       "- Commit your work, use harness_run_checks for feedback, then harness_verify_feature. Only the server marks a task passing.",
       "- Finish with harness_handoff.",
       "- Do NOT change architecture without harness_add_decision.",
