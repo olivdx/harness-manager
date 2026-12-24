@@ -3,6 +3,7 @@ import path from "node:path";
 import { HarnessError } from "../errors.js";
 import type { Prisma, Skill, SkillSource } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
+import { searchSkills, type SkillListing } from "../skills/catalog.js";
 import type { SkillFetcher } from "../skills/fetcher.js";
 import type { SkillMirror } from "../skills/mirror.js";
 import { readSkillFiles, scanSkills } from "../skills/scan.js";
@@ -475,6 +476,12 @@ export class SkillService {
   async listInstalled(): Promise<InstalledSkillSummary[]> {
     const rows = await this.deps.prisma.skill.findMany({ include: { source: true }, orderBy: { key: "asc" } });
     return rows.map((k) => this.summary(k, k.source));
+  }
+
+  /** Keyword search over the installed skills, including the ones too many to list in the context. */
+  async search(q: { query: string; source?: string; limit?: number }): Promise<{ skills: SkillListing[]; total: number }> {
+    const rows = await this.deps.prisma.skill.findMany({ select: { key: true, description: true } });
+    return searchSkills(rows.map((k) => ({ name: k.key, description: k.description })), q);
   }
 
   private async requireSkill(key: string): Promise<Skill> {
