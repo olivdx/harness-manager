@@ -25,6 +25,9 @@ const STILL_RUNNING = "Still running. Call harness_get_run with this runId later
 const DIRTY = "Verification passed on a dirty working tree. Commit your changes, then call harness_verify_feature again.";
 const FAILED = "See run.tail for the failure; fix it and verify again.";
 
+const LOAD_SKILLS =
+  "Before you start, load each skill in requiredSkills with harness_get_skill, passing repoRoot. harness_verify_feature refuses until they are loaded in this session.";
+
 const isPending = (r: RunView) => r.status === "running" || r.status === "queued";
 const isFailed = (r: RunView) => r.status === "failed" || r.status === "timed_out";
 
@@ -69,7 +72,9 @@ export const featureTools: ToolDef[] = [
       const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
-      return { data: await ctx.harness.features.claim(repo, info, session, args.key), sessionId: session.id };
+      const feature = await ctx.harness.features.claim(repo, info, session, args.key);
+      const hasSkills = Array.isArray(feature.requiredSkills) && feature.requiredSkills.length > 0;
+      return { data: { ...feature, ...(hasSkills ? { hint: LOAD_SKILLS } : {}) }, sessionId: session.id };
     },
   },
   {
@@ -114,18 +119,18 @@ export const featureTools: ToolDef[] = [
   {
     name: "harness_verify_feature",
     description:
-      "Run the feature's verification on the server and, when it passes on a clean committed tree, mark it passing. Requires an open session, the feature active and held by this worktree, on its claim branch; commit first. Waits up to waitSec; if still running, poll harness_get_run with run.id.",
+      "Run the feature's verification on the server and, when it passes on a clean committed tree, mark it passing. Requires an open session, the feature active and held by this worktree, on its claim branch, with its requiredSkills loaded in this session; commit first. Waits up to waitSec; if still running, poll harness_get_run with run.id.",
     input: { repoRoot, key, waitSec },
     async handler(args, ctx) {
       const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
-      const { run, feature } = await ctx.harness.features.verify(repo, info, session, args.key, args.waitSec);
+      const { run, feature, warnings } = await ctx.harness.features.verify(repo, info, session, args.key, args.waitSec);
       let hint: string | undefined;
       if (isPending(run)) hint = STILL_RUNNING;
       else if (run.status === "passed" && run.dirty) hint = DIRTY;
       else if (isFailed(run)) hint = FAILED;
-      return { data: { run, feature, ...(hint ? { hint } : {}) }, sessionId: session.id };
+      return { data: { run, feature, ...(hint ? { hint } : {}), ...(warnings.length > 0 ? { warnings } : {}) }, sessionId: session.id };
     },
   },
   {
