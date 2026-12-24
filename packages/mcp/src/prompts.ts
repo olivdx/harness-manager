@@ -15,12 +15,13 @@ const WORKER_STEPS = `${EVERY_CALL}
 
 1. Call \`harness_get_context\` with \`repoRoot\` set to the absolute path of THIS worktree.
 2. Call \`harness_claim_task\` with the same \`repoRoot\` and no \`key\`: the harness picks the next ready task for you. If nothing is ready, call \`harness_handoff\` with a short summary, then stop and say so.
-3. Read the task's \`description\` (its section of the plan), then implement the task. Stay inside its scope. Never work on the main branch.
-4. Commit your work so the tree is clean.
-5. Call \`harness_verify_feature\` until it passes. Fix failures and commit again; do not edit the verification command.
-6. ${CANNOT_PASS}
-7. Once verification passes, call \`harness_handoff\` with a short summary. Fix any reported issues, or use \`force\` with a \`reason\` only if fixing is impossible.
-8. Do not merge. The user reviews and merges.`;
+3. Load every skill in the task's \`requiredSkills\` with \`harness_get_skill\` and follow them.
+4. Read the task's \`description\` (its section of the plan), then implement the task. Stay inside its scope. Never work on the main branch.
+5. Commit your work so the tree is clean.
+6. Call \`harness_verify_feature\` until it passes. Fix failures and commit again; do not edit the verification command.
+7. ${CANNOT_PASS}
+8. Once verification passes, call \`harness_handoff\` with a short summary. Fix any reported issues, or use \`force\` with a \`reason\` only if fixing is impossible.
+9. Do not merge. The user reviews and merges.`;
 
 export const PROMPTS: PromptDef[] = [
   {
@@ -74,7 +75,7 @@ ${EVERY_CALL}
 
 1. Call \`harness_get_context\` with this worktree's absolute path as \`repoRoot\`.
 2. Save the spec and the plan with \`harness_save_doc\`. Never write plan or spec files into the repo.
-3. Create the features with \`harness_upsert_feature\`: each with a behavior, a \`description\` holding the task's full section of the plan (files, interfaces, steps; copied as Markdown, not summarized), a real verification command that can fail, and \`dependsOn\` for ordering.
+3. Create the features with \`harness_upsert_feature\`: each with a behavior, a \`description\` holding the task's full section of the plan (files, interfaces, steps; copied as Markdown, not summarized), the \`requiredSkills\` its work needs, a real verification command that can fail, and \`dependsOn\` for ordering.
 4. Write no feature code in this session. Report the feature list to the user.
 5. Call \`harness_handoff\` with a short summary to close the session.`,
   },

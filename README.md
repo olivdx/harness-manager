@@ -188,6 +188,10 @@ In Claude Code they appear as `/mcp__harness__<name>`. For clients without promp
 
 `harness_get_context` lists the names and descriptions of your secrets, in every repo. `harness_get_secret` returns a value; agents cannot add, change or delete secrets. Values of 8 characters or more are replaced by `***NAME***` in the stored output of verify and check runs.
 
+### Required skills
+
+A task can name the skills (`source:name`) an agent must load before its work is verified, in `requiredSkills`. `harness_verify_feature` refuses until each one was loaded with `harness_get_skill` in the current session. It checks that they were loaded, not that they were followed. Set a repo's default for new tasks with `harness_update_config`; a task created with `requiredSkills: []` needs none. A required skill that you uninstall no longer blocks its tasks.
+
 ## Parallel agents
 
 Run `harness-dispatch` in an orchestrator session. It lists ready features and starts up to N workers (default 3), each in its own git worktree on its own branch, each running the `harness-worker` prompt.

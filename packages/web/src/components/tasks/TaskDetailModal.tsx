@@ -128,6 +128,11 @@ export function TaskDetailModal({
               <span className="text-muted">—</span>
             )}
           </Section>
+          {row.requiredSkills.length > 0 ? (
+            <Section label="Required skills">
+              <span className="break-words font-mono text-[12.5px]">{row.requiredSkills.join(", ")}</span>
+            </Section>
+          ) : null}
           {claimed ? (
             <Section label="Claim">
               <div className="flex flex-col gap-1">
