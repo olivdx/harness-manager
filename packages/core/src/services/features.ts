@@ -8,6 +8,7 @@ import type { FeatureInput } from "../schemas/index.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { recordEvent } from "./events.js";
 import type { RepoService } from "./repos.js";
+import { assertInstalled, checkLoaded, skillKeys } from "./required-skills.js";
 import { RunService, type RunView } from "./runs.js";
 
 export type FeatureView = Feature & {
@@ -91,6 +92,12 @@ export class FeatureService {
       dependsOn,
     );
 
+    const storedSkills = skillKeys(existing?.requiredSkills);
+    await assertInstalled(
+      prisma,
+      skillKeys(input.requiredSkills).filter((k) => !storedSkills.includes(k)),
+    );
+
     if (!existing) {
       const state: FeatureState = input.state ?? "not_started";
       const created = await prisma.feature.create({
@@ -103,6 +110,7 @@ export class FeatureService {
           timeoutSec: input.timeoutSec ?? null,
           exclusive: input.exclusive ?? false,
           dependsOn: dependsOn as Prisma.InputJsonValue,
+          requiredSkills: skillKeys(input.requiredSkills ?? repo.requiredSkills),
           state,
           blockedReason: state === "blocked" ? (input.blockedReason ?? null) : null,
           // Spec §8: set only when the verification is edited after creation (R3 dashboard flag).
@@ -122,6 +130,9 @@ export class FeatureService {
     assertEditable(existing, input.verification);
     const dependsOn = input.dependsOn ?? deps_(existing);
     const verificationChanged = existing.verification !== input.verification;
+    const storedSkills = skillKeys(existing.requiredSkills);
+    const requiredSkills = input.requiredSkills === undefined ? storedSkills : skillKeys(input.requiredSkills);
+    const skillsChanged = JSON.stringify(requiredSkills) !== JSON.stringify(storedSkills);
     const { count } = await prisma.feature.updateMany({
       where: { id: existing.id, state: existing.state },
       data: {
@@ -129,6 +140,7 @@ export class FeatureService {
         ...(input.description !== undefined ? { description: descriptionOf(input.description) } : {}),
         verification: input.verification,
         dependsOn: dependsOn as Prisma.InputJsonValue,
+        requiredSkills,
         ...(input.timeoutSec !== undefined ? { timeoutSec: input.timeoutSec } : {}),
         ...(input.exclusive !== undefined ? { exclusive: input.exclusive } : {}),
         ...(existing.state === "blocked" && input.blockedReason ? { blockedReason: input.blockedReason } : {}),
@@ -149,6 +161,9 @@ export class FeatureService {
     }
     if (verificationChanged) {
       await this.transition(session, input.key, existing.state, existing.state, { verificationEdited: true });
+    }
+    if (skillsChanged) {
+      await this.transition(session, input.key, existing.state, existing.state, { requiredSkillsEdited: true });
     }
     return prisma.feature.findUniqueOrThrow({ where: { id: existing.id } });
   }
@@ -447,7 +462,7 @@ export class FeatureService {
     session: Session,
     key: string,
     waitSec = 120,
-  ): Promise<{ run: RunView; feature: Feature }> {
+  ): Promise<{ run: RunView; feature: Feature; warnings: string[] }> {
     const f = await this.mustGet(repo.id, key);
     if (
       (f.state === "active" || f.state === "passing") &&
@@ -465,6 +480,7 @@ export class FeatureService {
     if ((f.state !== "active" && f.state !== "passing") || f.claimWorktree !== info.worktreePath) {
       throw await this.cannotVerify(repo, info, f);
     }
+    const warnings = f.state === "active" ? await this.requireSkillsLoaded(f, info, session) : [];
     const runId = await this.runs.start({
       kind: "feature",
       repo,
@@ -477,7 +493,26 @@ export class FeatureService {
       onFinished: (run) => this.applyVerifyResult(f.id, run),
     });
     const run = await this.runs.wait(runId, waitSec);
-    return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }) };
+    return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }), warnings };
+  }
+
+  /**
+   * Refuses until every required skill was loaded in this session: a new session may be another agent.
+   * Returns a warning for each one that is no longer installed, since nobody could load it.
+   */
+  private async requireSkillsLoaded(f: Feature, info: WorktreeInfo, session: Session): Promise<string[]> {
+    const { missing, uninstalled } = await checkLoaded(this.deps.prisma, session.id, skillKeys(f.requiredSkills));
+    if (missing.length > 0) {
+      throw new HarnessError({
+        code: "SKILLS_NOT_LOADED",
+        error: `${f.key} requires skills that were not loaded in this session: ${missing.join(", ")}.`,
+        why: "The task's requiredSkills say how its work must be done, so they are loaded before it is verified.",
+        fix:
+          `Call harness_get_skill for each of: ${missing.join(", ")}. Pass repoRoot "${info.worktreePath}" ` +
+          "so the call is recorded in this session, follow the skills, then verify again.",
+      });
+    }
+    return uninstalled.map((k) => `Required skill ${k} is not installed any more; it was not checked.`);
   }
 
   /** The refusal for a verify outside an active/passing claim of this worktree, naming the task's real state. */

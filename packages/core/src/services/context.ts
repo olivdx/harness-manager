@@ -8,6 +8,7 @@ import type { ChecksService } from "./checks.js";
 import type { FeatureService } from "./features.js";
 import type { KnowledgeService } from "./knowledge.js";
 import type { RepoService } from "./repos.js";
+import { skillKeys } from "./required-skills.js";
 import type { RunService } from "./runs.js";
 import type { SecretService } from "./secrets.js";
 import type { SessionService } from "./sessions.js";
@@ -24,6 +25,8 @@ export interface ManagedContext {
     setupCommand: string | null;
     checkCommands: CheckCommand[];
     mainBranch: string;
+    /** Default `requiredSkills` of new features. */
+    requiredSkills: string[];
   };
   session: { id: string; worktreePath: string; branch: string | null; startCommit: string; reused: boolean };
   claim: {
@@ -32,6 +35,8 @@ export interface ManagedContext {
     /** Markdown: the task's section of the plan. */
     description: string | null;
     verification: string;
+    /** Skills to load with `harness_get_skill` in this session before verifying. */
+    requiredSkills: string[];
     state: FeatureState;
     pauseNote: string | null;
     blockedReason: string | null;
@@ -88,10 +93,9 @@ export type ContextResult = UnmanagedContext | ManagedContext;
 
 const STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
 
-/** The installed skills that fit the context, and the sources that do not. */
-async function listSkills(deps: HarnessDeps): Promise<{ skills: SkillListing[]; skillSources: SkillSourceListing[] }> {
+async function installedSkills(deps: HarnessDeps): Promise<SkillListing[]> {
   const rows = await deps.prisma.skill.findMany({ select: { key: true, description: true } });
-  return budgetSkills(rows.map((r) => ({ name: r.key, description: r.description })));
+  return rows.map((r) => ({ name: r.key, description: r.description }));
 }
 
 function strings(v: unknown): string[] {
@@ -143,8 +147,8 @@ export class ContextService {
     const { prisma } = this.deps;
     const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
     if (!repo) {
-      const [listed, secrets] = await Promise.all([listSkills(this.deps), this.listSecrets()]);
-      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, ...listed, secrets };
+      const [installed, secrets] = await Promise.all([installedSkills(this.deps), this.listSecrets()]);
+      return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, ...budgetSkills(installed), secrets };
     }
 
     await this.sessions.sweepDead(repo.id);
@@ -153,7 +157,7 @@ export class ContextService {
     const { session, reused, previous } = await this.sessions.openOrReuse(repo, info);
     await this.features.refreshGitState(repo, info, session.id);
 
-    const [all, nextReady, passing, notes, decisions, docs, agents, listed, secrets, readiness, mainBranch] = await Promise.all([
+    const [all, nextReady, passing, notes, decisions, docs, agents, installed, secrets, readiness, mainBranch] = await Promise.all([
       prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
@@ -165,7 +169,7 @@ export class ContextService {
       this.knowledge.listDecisions(repo.id, 5),
       this.knowledge.listDocs(repo.id),
       this.knowledge.listAgents(repo.id),
-      listSkills(this.deps),
+      installedSkills(this.deps),
       this.listSecrets(),
       this.checks.quickReadiness(repo),
       this.repos.mainBranch(repo, info),
@@ -177,6 +181,9 @@ export class ContextService {
 
     const held = (f: (typeof all)[number]) => f.state === "active" || f.state === "blocked";
     const mine = all.find((f) => held(f) && f.claimWorktree === info.worktreePath) ?? null;
+
+    const repoSkills = skillKeys(repo.requiredSkills);
+    const claimSkills = skillKeys(mine?.requiredSkills);
 
     const warnings: string[] = [];
     let previousSession: PreviousSession | null = null;
@@ -224,6 +231,7 @@ export class ContextService {
         setupCommand: repo.setupCommand,
         checkCommands: Array.isArray(repo.checkCommands) ? (repo.checkCommands as CheckCommand[]) : [],
         mainBranch,
+        requiredSkills: repoSkills,
       },
       session: {
         id: session.id,
@@ -237,6 +245,7 @@ export class ContextService {
         behavior: mine.behavior,
         description: mine.description,
         verification: mine.verification,
+        requiredSkills: claimSkills,
         state: mine.state,
         pauseNote: mine.pauseNote,
         blockedReason: mine.blockedReason,
@@ -260,7 +269,7 @@ export class ContextService {
       recentDecisions: decisions.map((d) => ({ key: d.key, date: d.date, title: d.title })),
       docs: docs.map((d) => ({ slug: d.slug, kind: d.kind, title: d.title, trigger: d.trigger })),
       agents: agents.map((a) => ({ key: a.key, role: a.role, model: a.model, instructions: a.instructions })),
-      ...listed,
+      ...budgetSkills(installed, [...repoSkills, ...claimSkills]),
       secrets,
       readiness,
       previousSession,

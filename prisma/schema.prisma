@@ -66,6 +66,7 @@ model Repo {
   description     String?
   status          RepoStatus @default(initializing)
   hardConstraints Json       @default("[]") // string[]
+  requiredSkills  Json       @default("[]") // default for new features
   setupCommand    String? // e.g. "pnpm install"
   checkCommands   Json       @default("[]") // {name, command, timeoutSec, exclusive}[]
   debugPatterns   Json       @default("[]") // regex; empty = defaults
@@ -98,6 +99,7 @@ model Feature {
   timeoutSec           Int?
   exclusive            Boolean      @default(false) // runs exclusively within the repo
   dependsOn            Json         @default("[]") // keys that must be merged first
+  requiredSkills       Json         @default("[]") // skill keys to load in the session before verifying
   state                FeatureState @default(not_started)
   blockedReason        String?
   // claim

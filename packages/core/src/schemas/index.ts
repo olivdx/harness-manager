@@ -64,6 +64,10 @@ export const RepoConfigInputSchema = z.object({
   shell: z.string().optional(),
   debugPatterns: z.array(DebugPatternSchema).min(1, notEmpty("debugPatterns")).optional(),
   traceGuard: TraceGuardSchema.optional(),
+  requiredSkills: z
+    .array(z.string().min(1))
+    .default([])
+    .describe("Skills (source:name) required by default for new features: agents must load them before verifying."),
 });
 export type RepoConfigInput = z.infer<typeof RepoConfigInputSchema>;
 
@@ -89,6 +93,12 @@ export const FeatureInputObject = z.object({
     ),
   verification: z.string().min(1),
   dependsOn: z.array(FeatureKeySchema).optional(),
+  requiredSkills: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      "Skills (source:name) the agent must load before verifying. Omit on create to use the repo's default; [] requires none.",
+    ),
   timeoutSec: TimeoutSecSchema.optional(),
   exclusive: z.boolean().optional(),
   state: z.enum(["not_started", "blocked"]).default("not_started"),

@@ -11,6 +11,7 @@ import {
   type RepoConfigInput,
   type RepoConfigPatch,
 } from "../schemas/index.js";
+import { assertInstalled, skillKeys } from "./required-skills.js";
 
 export class RepoService {
   constructor(private readonly deps: HarnessDeps) {}
@@ -23,6 +24,8 @@ export class RepoService {
     const existing =
       (await this.findRegistered(info)) ?? (await this.deps.prisma.repo.findUnique({ where: { projectKey } }));
     if (existing) throw alreadyRegistered(existing, info);
+    const requiredSkills = skillKeys(input.requiredSkills);
+    await assertInstalled(this.deps.prisma, requiredSkills);
     try {
       return await this.deps.prisma.$transaction(async (tx) => {
         const repo = await tx.repo.create({
@@ -38,6 +41,7 @@ export class RepoService {
             setupCommand: input.setupCommand ?? null,
             checkCommands: (input.checkCommands ?? []) as Prisma.InputJsonValue,
             shell: input.shell ?? null,
+            requiredSkills,
             ...(input.debugPatterns !== undefined ? { debugPatterns: input.debugPatterns as Prisma.InputJsonValue } : {}),
             ...(input.traceGuard !== undefined ? { traceGuard: input.traceGuard as Prisma.InputJsonValue } : {}),
           },
@@ -159,6 +163,12 @@ export class RepoService {
     if (patch.shell !== undefined) data.shell = patch.shell;
     if (patch.debugPatterns !== undefined) data.debugPatterns = patch.debugPatterns as Prisma.InputJsonValue;
     if (patch.traceGuard !== undefined) data.traceGuard = patch.traceGuard as Prisma.InputJsonValue;
+    if (patch.requiredSkills !== undefined) {
+      const requiredSkills = skillKeys(patch.requiredSkills);
+      const stored = skillKeys(repo.requiredSkills);
+      await assertInstalled(this.deps.prisma, requiredSkills.filter((k) => !stored.includes(k)));
+      data.requiredSkills = requiredSkills;
+    }
     return this.deps.prisma.repo.update({ where: { id: repo.id }, data });
   }
 

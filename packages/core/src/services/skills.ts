@@ -18,6 +18,7 @@ import {
   type SkillSourceSpec,
 } from "../skills/types.js";
 import { isUniqueViolation } from "./db-errors.js";
+import { skillNotFound } from "./required-skills.js";
 
 export interface InstalledState {
   key: string;
@@ -487,14 +488,7 @@ export class SkillService {
   private async requireSkill(key: string): Promise<Skill> {
     const k = await this.deps.prisma.skill.findUnique({ where: { key } });
     if (k) return k;
-    const suffix = key.includes(":") ? key.slice(key.indexOf(":") + 1) : key;
-    const similar = await this.deps.prisma.skill.findMany({ where: { name: suffix }, select: { key: true }, orderBy: { key: "asc" } });
-    throw notFound(
-      `Skill "${key}"`,
-      similar.length > 0
-        ? `Did you mean ${similar.map((s) => `"${s.key}"`).join(" or ")}? Skill names are "<source>:<skill>".`
-        : "Use a name from the installed skills list (names are \"<source>:<skill>\").",
-    );
+    throw await skillNotFound(this.deps.prisma, key);
   }
 
   async get(key: string): Promise<InstalledSkill> {
