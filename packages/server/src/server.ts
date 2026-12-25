@@ -27,8 +27,8 @@ export interface StartedServer {
   close(): Promise<void>;
 }
 
-/** The SDK transport's own cap on a JSON-RPC message; Fastify's default body limit (1 MiB) is lower. */
-const MCP_BODY_LIMIT = 4 * 1024 * 1024;
+/** A plug answers with whole diffs and file lists in one message: git may give it 64 MiB, more once written as JSON. */
+const MCP_BODY_LIMIT = 100 * 1024 * 1024;
 
 const rpcError = (code: number, message: string) => ({ jsonrpc: "2.0", error: { code, message }, id: null });
 

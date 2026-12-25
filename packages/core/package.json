@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./machine": "./src/machine/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./testing/machine-contract": "./src/machine/contract.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.8.0",

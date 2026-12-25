@@ -12,6 +12,7 @@ import type {
   VerificationRun,
 } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
+import type { ClientInfo, MachineService } from "./machines.js";
 import { skillKeys } from "./required-skills.js";
 
 /** Live status of an open session. */
@@ -76,6 +77,8 @@ export interface LiveAgent {
   repoName: string;
   worktreePath: string;
   machineName: string | null;
+  /** The programs whose open connections work in this session, without duplicates; empty without a session. */
+  clients: ClientInfo[];
   branch: string | null;
   status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
@@ -191,7 +194,11 @@ function latest(dates: Array<Date | null | undefined>): Date | null {
 
 /** Read-only projections for the dashboard/API. Never writes. */
 export class ReadService {
-  constructor(private readonly deps: HarnessDeps) {}
+  constructor(
+    private readonly deps: HarnessDeps,
+    /** The live connections of this process. */
+    private readonly connections: Pick<MachineService, "clientsOf"> = { clientsOf: () => [] },
+  ) {}
 
   private async summaries(repoId?: string): Promise<Array<RepoSummary & { _row: unknown }>> {
     const { prisma } = this.deps;
@@ -321,6 +328,7 @@ export class ReadService {
         repoName: s.repo.name,
         worktreePath: s.worktreePath,
         machineName: s.machine.name,
+        clients: this.connections.clientsOf(s.id),
         branch: s.branch,
         status: liveStatus({
           lastEventAt: ev?.at ?? null,
@@ -342,6 +350,7 @@ export class ReadService {
         repoName: f.repo.name,
         worktreePath: f.claimWorktree as string,
         machineName: f.claimMachine?.name ?? null,
+        clients: [],
         branch: f.claimBranch,
         status: f.pauseNote ? "paused" : "orphaned",
         claim: { key: f.key, behavior: f.behavior, state: f.state },

@@ -60,6 +60,7 @@ describe("machine routes", () => {
     for (const m of listed.body) {
       expect(Object.keys(m).sort()).toEqual([
         "connected",
+        "connections",
         "createdAt",
         "hasKey",
         "holding",
