@@ -1,7 +1,7 @@
 export * from "./schemas/index.js";
 export * from "./errors.js";
 export * from "./db/client.js";
-export { createHarness, defaultMaxParallelRuns, type Harness, type HarnessDeps } from "./harness.js";
+export { createHarness, type Harness, type HarnessDeps } from "./harness.js";
 export {
   ContextService,
   type ContextResult,
@@ -42,7 +42,7 @@ export { HARNESS_TOOL_NAMES, type HarnessToolName } from "./domain/tool-names.js
 export { DEFAULT_AGENTS } from "./domain/default-agents.js";
 export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_PATTERNS } from "./domain/scan.js";
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";
-export { LOCAL_MACHINE_ID, localMachine, localOps, type Checkout, type ExecRequest, type Machine, type MachineOps } from "./machine/index.js";
+export { LOCAL_MACHINE_ID, defaultMaxParallelRuns, localMachine, localOps, type Checkout, type ExecRequest, type Machine, type MachineOps } from "./machine/index.js";
 export { isAllowedHost, isAllowedOrigin } from "./net/hosts.js";
 export * from "./skills/types.js";
 export { SKILL_LIST_BUDGET, budgetSkills, searchSkills, type SkillListing, type SkillSourceListing } from "./skills/catalog.js";

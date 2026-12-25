@@ -1,7 +1,7 @@
 import { defineConfig } from "tsup";
 
 // Bundles the host server entry (plus the @harness/core, api and mcp sources) into one file that
-// `node packages/server/dist/harness-server.mjs` runs. Same shape as packages/mcp/tsup.config.ts.
+// `node packages/server/dist/harness-server.mjs` runs. It needs this checkout; packages/plug builds the file that does not.
 export default defineConfig({
   entry: { "harness-server": "src/index.ts" },
   format: ["esm"],
@@ -16,8 +16,7 @@ export default defineConfig({
   outExtension: () => ({ js: ".mjs" }),
   // Inline the workspace packages (their src is TS). Everything else this package depends on stays
   // external (tsup's default for `dependencies`) and resolves from packages/server/node_modules at
-  // runtime: the Prisma engine packages and pg as in the mcp bundle, plus the MCP SDK, zod and dotenv
-  // (the copies the mcp bundle loads) and fastify. Fastify also bundles and runs, but it then grows the
+  // runtime: the Prisma engine packages, pg, the MCP SDK, zod, dotenv and fastify. Fastify also bundles and runs, but it then grows the
   // file from ~0.3 MB to ~1.6 MB for nothing: node_modules has to be there for Prisma anyway.
   noExternal: [/^@harness\//],
   external: [/^@prisma\//, "pg", "fastify"],

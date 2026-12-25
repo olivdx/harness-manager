@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { GitCommandError } from "../git/git.js";
 import {
@@ -24,6 +25,11 @@ import type { Machine, MachineOps } from "./types.js";
 export const LOCAL_MACHINE_ID = "local";
 /** Its name until the server names it after the host. */
 export const LOCAL_MACHINE_NAME = "This machine";
+
+/** Default half the CPUs, minimum 1. */
+export function defaultMaxParallelRuns(): number {
+  return Math.max(1, Math.floor(os.availableParallelism() / 2));
+}
 
 /** This process's environment without `names`, whatever their case (Windows ignores it). */
 function envWithout(names: string[]): NodeJS.ProcessEnv {

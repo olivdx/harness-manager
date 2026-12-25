@@ -1,6 +1,6 @@
 import os from "node:os";
 import type { PrismaClient } from "./generated/prisma/client.js";
-import { localMachine, type Machine } from "./machine/index.js";
+import { defaultMaxParallelRuns, localMachine, type Machine } from "./machine/index.js";
 import { ChecksService } from "./services/checks.js";
 import { ContextService } from "./services/context.js";
 import { FeatureService } from "./services/features.js";
@@ -49,11 +49,6 @@ export interface Harness {
    * disconnecting Prisma. A hard crash cannot run it: the commands' processes are then orphaned.
    */
   shutdown(): Promise<void>;
-}
-
-/** Default half the CPUs, minimum 1. */
-export function defaultMaxParallelRuns(): number {
-  return Math.max(1, Math.floor(os.availableParallelism() / 2));
 }
 
 export function createHarness(opts: {

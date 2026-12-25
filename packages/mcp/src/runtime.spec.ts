@@ -28,7 +28,7 @@ describe("runtime", () => {
   });
 
   it("resolveInstallDir goes three directories above the module", () => {
-    const url = pathToFileURL("/x/hm/packages/mcp/dist/harness-mcp.mjs").href;
+    const url = pathToFileURL("/x/hm/packages/server/dist/harness-server.mjs").href;
     expect(resolveInstallDir(url)).toBe(normalizePath(path.resolve("/x/hm")));
   });
 

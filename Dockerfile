@@ -10,6 +10,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/api/package.json packages/api/
 COPY packages/core/package.json packages/core/
 COPY packages/mcp/package.json packages/mcp/
+COPY packages/plug/package.json packages/plug/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 RUN pnpm install --frozen-lockfile --ignore-scripts
