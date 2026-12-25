@@ -28,6 +28,7 @@ export {
   type RunDetail,
   type RunStatDay,
   type SessionDetail,
+  type SessionRow,
   type TimelineEntry,
 } from "./services/read.js";
 export { RepoService } from "./services/repos.js";

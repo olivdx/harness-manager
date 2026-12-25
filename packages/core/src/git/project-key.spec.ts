@@ -9,7 +9,7 @@ describe("remoteProjectKey", () => {
 });
 
 describe("pathProjectKey", () => {
-  it("prefixes the main checkout path", () => {
-    expect(pathProjectKey("d:/x/repo")).toBe("path:d:/x/repo");
+  it("prefixes the machine and its main checkout path", () => {
+    expect(pathProjectKey("local", "d:/x/repo")).toBe("path:local:d:/x/repo");
   });
 });

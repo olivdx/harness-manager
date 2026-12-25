@@ -194,7 +194,7 @@ describe("startServer", () => {
     // A session of this pid that no MCP session touched: only abandonForPid releases it.
     const orphan = (
       await db.prisma.session.create({
-        data: { repoId, worktreePath: "/tmp/server-orphan", branch: "b", startCommit: "abc", pid: process.pid },
+        data: { repoId, machineId: "local", worktreePath: "/tmp/server-orphan", branch: "b", startCommit: "abc", pid: process.pid },
       })
     ).id;
     const port = Number(new URL(s.url).port);

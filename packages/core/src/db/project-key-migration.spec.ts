@@ -1,16 +1,10 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createTestDb, type TestDb } from "../testing/index.js";
+import { createDbBefore, type MigrationDb } from "../testing/index.js";
 import { KEY_CASES } from "../testing/key-cases.js";
 
-const MIGRATION = fileURLToPath(
-  new URL("../../../../prisma/migrations/20261223000000_repo_project_key/migration.sql", import.meta.url),
-);
-
-let db: TestDb;
+let db: MigrationDb;
 beforeAll(async () => {
-  db = await createTestDb();
+  db = await createDbBefore("20261223000000_repo_project_key");
 }, 120_000);
 afterAll(async () => {
   await db.dispose();
@@ -20,12 +14,6 @@ afterAll(async () => {
 const tag = (s: string, i: number) => s.replace(/(\.git)?\/*$/, (tail) => `-${i}${tail}`);
 
 it("backfills projectKey like remoteProjectKey does, keeping every row", async () => {
-  const p = db.prisma;
-  // Back to the shape before this migration.
-  await p.$executeRawUnsafe(`ALTER TABLE "Repo" DROP COLUMN "projectKey"`);
-  await p.$executeRawUnsafe(`DROP INDEX "Repo_rootCommit_idx"`);
-  await p.$executeRawUnsafe(`CREATE UNIQUE INDEX "Repo_rootCommit_key" ON "Repo"("rootCommit")`);
-
   const expected = KEY_CASES.map(([url, key], i) => ({
     id: `id-${String(i).padStart(2, "0")}`,
     remoteUrl: url ? tag(url, i) : url,
@@ -33,16 +21,14 @@ it("backfills projectKey like remoteProjectKey does, keeping every row", async (
     projectKey: key ? tag(key, i) : `path:d:/R/${i}`,
   }));
   for (const r of expected) {
-    await p.$executeRaw`INSERT INTO "Repo" ("id", "rootCommit", "name", "localPath", "remoteUrl", "updatedAt")
-      VALUES (${r.id}, ${`root-${r.id}`}, ${r.id}, ${r.localPath}, ${r.remoteUrl}, now())`;
+    await db.client.query(
+      `INSERT INTO "Repo" ("id", "rootCommit", "name", "localPath", "remoteUrl", "updatedAt") VALUES ($1, $2, $1, $3, $4, now())`,
+      [r.id, `root-${r.id}`, r.localPath, r.remoteUrl],
+    );
   }
 
-  const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
-  for (const statement of sql.split(";").map((s) => s.trim()).filter(Boolean)) await p.$executeRawUnsafe(statement);
+  await db.migrate();
 
-  const rows = await p.repo.findMany({
-    select: { id: true, remoteUrl: true, localPath: true, projectKey: true },
-    orderBy: { id: "asc" },
-  });
+  const { rows } = await db.client.query(`SELECT "id", "remoteUrl", "localPath", "projectKey" FROM "Repo" ORDER BY "id"`);
   expect(rows).toEqual(expected);
 });

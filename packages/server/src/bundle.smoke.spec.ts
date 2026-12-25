@@ -1,5 +1,6 @@
 import { execSync, spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -136,6 +137,8 @@ describe("built harness-server bundle", () => {
     const session = await db.prisma.session.findUniqueOrThrow({ where: { id: sessionId } });
     expect(session.status).toBe("open");
     expect(session.pid).toBe(s.child.pid);
+    const machine = () => db.prisma.machine.findUniqueOrThrow({ where: { id: session.machineId } });
+    await expect.poll(async () => (await machine()).name).toBe(os.hostname());
     await client.close(); // no DELETE: the server still owns the session when it shuts down
 
     expect(await requestShutdown(s)).toEqual({ code: 0, signal: null });

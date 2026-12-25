@@ -14,7 +14,7 @@ const fixtures: GitFixture[] = [];
 const PID = process.pid;
 
 function deps(): HarnessDeps {
-  return { prisma: db.prisma, databaseUrl: db.url, pid: PID, maxParallelRuns: 2, now: () => new Date() };
+  return { prisma: db.prisma, databaseUrl: db.url, pid: PID, now: () => new Date() };
 }
 const noSecrets = { values: async () => [] };
 function service(secrets: ConstructorParameters<typeof RunService>[1] = noSecrets): RunService {
@@ -24,7 +24,7 @@ async function newRepo(): Promise<{ repo: Repo; git: GitFixture }> {
   const git = await createGitRepo();
   fixtures.push(git);
   const repo = await db.prisma.repo.create({
-    data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: "r", localPath: git.dir },
+    data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: "r" },
   });
   return { repo, git };
 }
@@ -135,7 +135,7 @@ describe("RunService", () => {
     const { repo, git } = await newRepo();
     const session = await db.prisma.session.create({
       data: {
-        repoId: repo.id, worktreePath: git.dir, branch: "main", startCommit: "x", pid: PID,
+        machineId: "local", repoId: repo.id, worktreePath: git.dir, branch: "main", startCommit: "x", pid: PID,
         lastSeenAt: new Date(), startedAt: new Date(),
       },
     });
@@ -180,7 +180,7 @@ describe("RunService", () => {
     const row = (pid: number, status: "running" | "queued" = "running") =>
       db.prisma.verificationRun.create({
         data: {
-          repoId: repo.id, kind: "check", status, command: "x", cwd: git.dir, exclusive: false,
+          machineId: "local", repoId: repo.id, kind: "check", status, command: "x", cwd: git.dir, exclusive: false,
           pid, branch: "main", commitSha: "abc", dirty: false, queuedAt: new Date(),
         },
       });
@@ -209,7 +209,7 @@ describe("RunService", () => {
     const mk = () =>
       db.prisma.verificationRun.create({
         data: {
-          repoId: repo.id, kind: "check", status: "running", command: "x", cwd: git.dir, exclusive: false,
+          machineId: "local", repoId: repo.id, kind: "check", status: "running", command: "x", cwd: git.dir, exclusive: false,
           pid: PID, branch: "main", commitSha: "abc", dirty: false, queuedAt: new Date(),
         },
       });

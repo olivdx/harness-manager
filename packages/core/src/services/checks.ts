@@ -15,7 +15,7 @@ import type { Checkout, MachineOps } from "../machine/types.js";
 import { lastLines } from "../runner/exec.js";
 import { DebugPatternSchema, TraceGuardSchema, type CheckCommand, type HandoffInput } from "../schemas/index.js";
 import { recordEvent } from "./events.js";
-import type { FeatureService } from "./features.js";
+import { holderOf, isHeldBy, type FeatureService } from "./features.js";
 import type { RepoService } from "./repos.js";
 import { RunService } from "./runs.js";
 import type { SessionService } from "./sessions.js";
@@ -311,7 +311,7 @@ export class ChecksService {
     await this.features.refreshGitState(fresh, info, session.id);
     const heldTasks = async () =>
       (await this.features.list(repo.id)).filter(
-        (f) => f.claimWorktree === info.worktreePath && (f.state === "active" || f.state === "blocked" || f.state === "passing"),
+        (f) => isHeldBy(f, info) && (f.state === "active" || f.state === "blocked" || f.state === "passing"),
       );
     let held = await heldTasks();
     const head = await ops.headOf(cwd);
@@ -351,7 +351,7 @@ export class ChecksService {
         if (input.pauseNote) {
           // Guarded: a concurrent promotion or release must not get this worktree's note.
           await prisma.feature.updateMany({
-            where: { id: f.id, state: "active", claimWorktree: info.worktreePath },
+            where: { id: f.id, state: "active", ...holderOf(info) },
             data: { pauseNote: input.pauseNote },
           });
         } else {

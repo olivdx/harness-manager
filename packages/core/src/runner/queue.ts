@@ -2,6 +2,8 @@ import pg from "pg";
 import { splitDatabaseUrl } from "../db/client.js";
 
 export interface SlotRequest {
+  /** Every lock and the limit are per machine: they protect its CPUs, ports and worktrees. */
+  machineId: string;
   repoId: string;
   worktreePath: string;
   exclusive: boolean;
@@ -58,10 +60,11 @@ export async function acquireSlot(connectionString: string, req: SlotRequest): P
     return res.rows[0]?.ok === true;
   };
 
-  const wtKey = `hm:${ns}:wt:${req.worktreePath}`;
-  const repoKey = `hm:${ns}:repo:${req.repoId}`;
-  const intentKey = `hm:${ns}:intent:${req.repoId}`;
-  const slotKey = `hm:${ns}:slot`;
+  const scope = `hm:${ns}:${req.machineId}`;
+  const wtKey = `${scope}:wt:${req.worktreePath}`;
+  const repoKey = `${scope}:repo:${req.repoId}`;
+  const intentKey = `${scope}:intent:${req.repoId}`;
+  const slotKey = `${scope}:slot`;
 
   // Writer intent: a waiting exclusive request holds it across polls so new shared requests
   // back off and the repo can drain. Every lock stays a try-lock, so there is no deadlock.

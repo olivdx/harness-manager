@@ -5,6 +5,7 @@ import { ChecksService } from "./services/checks.js";
 import { ContextService } from "./services/context.js";
 import { FeatureService } from "./services/features.js";
 import { KnowledgeService } from "./services/knowledge.js";
+import { nameLocalMachine } from "./services/local-machine.js";
 import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
@@ -18,7 +19,6 @@ export interface HarnessDeps {
   prisma: PrismaClient;
   databaseUrl: string;
   pid: number;
-  maxParallelRuns: number;
   now: () => Date;
 }
 
@@ -26,6 +26,8 @@ export interface Harness {
   prisma: PrismaClient;
   /** The machine this process runs on. */
   localMachine: Machine;
+  /** Names it after the host unless it already has a name. Call it when a server starts. */
+  nameLocalMachine(): Promise<void>;
   repos: RepoService;
   sessions: SessionService;
   knowledge: KnowledgeService;
@@ -68,10 +70,12 @@ export function createHarness(opts: {
     prisma: opts.prisma,
     databaseUrl: opts.databaseUrl,
     pid: opts.pid ?? process.pid,
-    maxParallelRuns: opts.maxParallelRuns ?? defaultMaxParallelRuns(),
     now: opts.now ?? (() => new Date()),
   };
-  const machine = localMachine({ maxParallelRuns: deps.maxParallelRuns, skillsDir: opts.skillsDir });
+  const machine: { -readonly [K in keyof Machine]: Machine[K] } = localMachine({
+    maxParallelRuns: opts.maxParallelRuns ?? defaultMaxParallelRuns(),
+    skillsDir: opts.skillsDir,
+  });
   const repos = new RepoService(deps);
   const sessions = new SessionService(deps);
   const knowledge = new KnowledgeService(deps);
@@ -85,6 +89,9 @@ export function createHarness(opts: {
   return {
     prisma: opts.prisma,
     localMachine: machine,
+    nameLocalMachine: async () => {
+      machine.name = await nameLocalMachine(opts.prisma, os.hostname());
+    },
     repos,
     sessions,
     knowledge,

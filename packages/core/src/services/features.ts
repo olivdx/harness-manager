@@ -15,13 +15,19 @@ export type FeatureView = Feature & {
   lastRun: { id: string; status: RunStatus; finishedAt: Date | null; commitSha: string } | null;
 };
 
-const CLEAR_CLAIM = {
-  claimWorktree: null,
-  claimBranch: null,
-  claimedAt: null,
-  pauseNote: null,
-  blockedReason: null,
-} as const;
+/** Nobody holds the task any more. */
+const NO_HOLDER = { claimMachineId: null, claimWorktree: null, claimBranch: null, claimedAt: null } as const;
+const CLEAR_CLAIM = { ...NO_HOLDER, pauseNote: null, blockedReason: null } as const;
+
+/** The claim columns of this worktree. The same path on another machine is another worktree. */
+export function holderOf(info: Checkout): { claimMachineId: string; claimWorktree: string } {
+  return { claimMachineId: info.machine.id, claimWorktree: info.worktreePath };
+}
+
+/** True when this worktree holds the task's claim. */
+export function isHeldBy(f: Pick<Feature, "claimMachineId" | "claimWorktree">, info: Checkout): boolean {
+  return f.claimMachineId === info.machine.id && f.claimWorktree === info.worktreePath;
+}
 
 function deps_(f: Feature): string[] {
   return Array.isArray(f.dependsOn) ? (f.dependsOn as string[]) : [];
@@ -68,6 +74,13 @@ export class FeatureService {
       });
     }
     return f;
+  }
+
+  /** Where the task's claim is, for a message read on `info`'s machine; null when nobody holds it. */
+  private async holderName(f: Feature, info: Checkout): Promise<string | null> {
+    if (f.claimWorktree === null || f.claimMachineId === null || f.claimMachineId === info.machine.id) return f.claimWorktree;
+    const machine = await this.deps.prisma.machine.findUnique({ where: { id: f.claimMachineId }, select: { name: true } });
+    return `${f.claimWorktree} on ${machine?.name ?? f.claimMachineId}`;
   }
 
   async upsert(repo: Repo, session: Session, input: FeatureInput): Promise<Feature> {
@@ -238,7 +251,7 @@ export class FeatureService {
       });
     }
     const held = await prisma.feature.findFirst({
-      where: { repoId: repo.id, claimWorktree: info.worktreePath, state: { in: ["active", "blocked"] } },
+      where: { repoId: repo.id, ...holderOf(info), state: { in: ["active", "blocked"] } },
     });
     if (held) throw wipLimit(held, info, main);
 
@@ -248,7 +261,7 @@ export class FeatureService {
         if (f.state === "active") {
           throw new HarnessError({
             code: "TASK_TAKEN",
-            error: `${key} is already active (claimed by ${f.claimWorktree ?? "another worktree"}).`,
+            error: `${key} is already active (claimed by ${(await this.holderName(f, info)) ?? "another worktree"}).`,
             why: "Only one worktree can work on a task at a time.",
             fix: "Call harness_claim_task without a key to take the next ready task.",
           });
@@ -327,7 +340,7 @@ export class FeatureService {
         where: { id: f.id, state: "not_started" },
         data: {
           state: "active",
-          claimWorktree: info.worktreePath,
+          ...holderOf(info),
           claimBranch: branch,
           claimedAt: at,
           pauseNote: null,
@@ -372,8 +385,8 @@ export class FeatureService {
       });
     }
     const unclaimedBlocked = f.state === "blocked" && f.claimWorktree === null;
-    if (!unclaimedBlocked && f.claimWorktree !== info.worktreePath) {
-      const holder = f.claimWorktree;
+    if (!unclaimedBlocked && !isHeldBy(f, info)) {
+      const holder = await this.holderName(f, info);
       throw new HarnessError({
         code: "INVALID_STATE",
         error: holder
@@ -383,10 +396,10 @@ export class FeatureService {
         fix: holder ? `Run the release from ${holder}.` : "Ask the user to reset the feature, or claim it first.",
       });
     }
-    const data: Prisma.FeatureUpdateManyMutationInput =
+    const data: Prisma.FeatureUncheckedUpdateManyInput =
       to === "blocked" ? { state: "blocked", blockedReason: reason } : { state: "not_started", ...CLEAR_CLAIM };
     const { count } = await prisma.feature.updateMany({
-      where: { id: f.id, state: f.state, claimWorktree: f.claimWorktree },
+      where: { id: f.id, state: f.state, claimMachineId: f.claimMachineId, claimWorktree: f.claimWorktree },
       data,
     });
     if (count === 0) return this.release(repo, info, session, key, to, reason);
@@ -445,9 +458,7 @@ export class FeatureService {
       data: {
         state: "merged",
         mergedAt: now(),
-        claimWorktree: null,
-        claimBranch: null,
-        claimedAt: null,
+        ...NO_HOLDER,
         pauseNote: null,
         stale: false,
         regressed: false,
@@ -468,7 +479,7 @@ export class FeatureService {
     const f = await this.mustGet(repo.id, key);
     if (
       (f.state === "active" || f.state === "passing") &&
-      f.claimWorktree === info.worktreePath &&
+      isHeldBy(f, info) &&
       f.claimBranch !== null &&
       info.branch !== f.claimBranch
     ) {
@@ -479,7 +490,7 @@ export class FeatureService {
         fix: `Switch back with \`git switch ${f.claimBranch}\` in ${f.claimWorktree}, then verify.`,
       });
     }
-    if ((f.state !== "active" && f.state !== "passing") || f.claimWorktree !== info.worktreePath) {
+    if ((f.state !== "active" && f.state !== "passing") || !isHeldBy(f, info)) {
       throw await this.cannotVerify(repo, info, f);
     }
     const warnings = f.state === "active" ? await this.requireSkillsLoaded(f, info, session) : [];
@@ -521,9 +532,9 @@ export class FeatureService {
 
   /** The refusal for a verify outside an active/passing claim of this worktree, naming the task's real state. */
   private async cannotVerify(repo: Repo, info: Checkout, f: Feature): Promise<HarnessError> {
-    const holder = f.claimWorktree;
+    const holder = isHeldBy(f, info) ? null : await this.holderName(f, info);
     const why = "Only the worktree that holds a task can verify it, so the result is for the code you are actually working on.";
-    if (holder !== null && holder !== info.worktreePath) {
+    if (holder !== null) {
       return new HarnessError({
         code: "INVALID_STATE",
         error: `${f.key} is held by ${holder}, not by this worktree.`,
@@ -560,7 +571,7 @@ export class FeatureService {
 
   /**
    * Server-side promotion. Runs inside RunService's onFinished; never throws for expected conditions.
-   * A result only counts when it belongs to the current claim: same command, branch and worktree, and
+   * A result only counts when it belongs to the current claim: same command, branch, machine and worktree, and
    * queued after the claim (active) or after the pass it would supersede (passing). It never counts,
    * pass or fail, when the branch or commit changed meanwhile: nobody knows which code it judged.
    * `machine` ran it.
@@ -570,14 +581,15 @@ export class FeatureService {
     const { prisma } = this.deps;
     const f = await prisma.feature.findUnique({ where: { id: featureId }, include: { passedRun: { select: { queuedAt: true } } } });
     if (!f) return;
-    if (run.command !== f.verification || run.branch !== f.claimBranch || run.cwd !== f.claimWorktree) return;
+    if (run.command !== f.verification || run.branch !== f.claimBranch) return;
+    if (run.machineId !== f.claimMachineId || run.cwd !== f.claimWorktree) return;
     const clean = run.status === "passed" && !run.dirty;
 
     if (f.state === "active" && clean) {
       if (f.claimedAt === null || run.queuedAt < f.claimedAt) return;
       await this.recordPass(f, run, machine.ops);
       const { count } = await prisma.feature.updateMany({
-        where: { id: f.id, state: "active", claimWorktree: run.cwd, claimedAt: f.claimedAt },
+        where: { id: f.id, state: "active", claimMachineId: run.machineId, claimWorktree: run.cwd, claimedAt: f.claimedAt },
         data: { state: "passing", passedRunId: run.id, stale: false, regressed: false },
       });
       if (count > 0 && run.sessionId) {
@@ -617,7 +629,8 @@ export class FeatureService {
   /**
    * R12: detect vanished worktrees, merges and stale passes. The rows are read once and the git checks
    * take time, so every write is guarded by the snapshot it was decided on (claim or pass identity):
-   * a claim or pass that changed meanwhile is left alone.
+   * a claim or pass that changed meanwhile is left alone. Worktrees are looked at only for claims of
+   * the calling machine: the others' paths mean nothing here. A commit this machine lacks proves nothing.
    */
   async refreshGitState(repo: Repo, info: Checkout, sessionId?: string): Promise<void> {
     const { prisma, now } = this.deps;
@@ -632,15 +645,15 @@ export class FeatureService {
     };
     for (const f of features) {
       try {
-        const wt = f.claimWorktree;
+        const wt = f.claimMachineId === info.machine.id ? f.claimWorktree : null;
         if (f.state === "active" || f.state === "blocked") {
           if (wt !== null && !(await ops.worktreeExists(wt))) {
-            const sameClaim = { id: f.id, state: f.state, claimWorktree: wt, claimedAt: f.claimedAt };
+            const sameClaim = { id: f.id, state: f.state, claimMachineId: f.claimMachineId, claimWorktree: wt, claimedAt: f.claimedAt };
             if (f.state === "blocked") {
               // The blocker is the user's signal: keep it blocked (reason and note too), only drop the dead claim.
               const { count } = await prisma.feature.updateMany({
                 where: sameClaim,
-                data: { claimWorktree: null, claimBranch: null, claimedAt: null },
+                data: NO_HOLDER,
               });
               if (count > 0 && sessionId) {
                 await recordEvent(prisma, sessionId, {

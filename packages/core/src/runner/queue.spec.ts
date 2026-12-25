@@ -18,7 +18,7 @@ afterAll(async () => {
 const held: Slot[] = [];
 const pending = new Set<Promise<Slot>>();
 async function take(req: Partial<SlotRequest> & { worktreePath: string }, url = db.url): Promise<Slot> {
-  const p = acquireSlot(url, { repoId: "r1", exclusive: false, maxParallel: 1, pollMs: POLL, ...req }).then((slot) => {
+  const p = acquireSlot(url, { machineId: "m1", repoId: "r1", exclusive: false, maxParallel: 1, pollMs: POLL, ...req }).then((slot) => {
     held.push(slot);
     return slot;
   });
@@ -147,6 +147,16 @@ describe("acquireSlot", () => {
     }
   });
 
+  it("two machines share no lock, not even for one worktree, repo or limit", async () => {
+    try {
+      await take({ worktreePath: "/wt/m", exclusive: true });
+      expect(await settlesSoon(take({ worktreePath: "/wt/m", exclusive: true, machineId: "m2" }))).toBe(true);
+      expect(await settlesSoon(take({ worktreePath: "/wt/m2", repoId: "r2" }))).toBe(false);
+    } finally {
+      await releaseAll();
+    }
+  });
+
   it("release is idempotent", async () => {
     const a = await take({ worktreePath: "/wt/idem" });
     await a.release();
@@ -170,6 +180,7 @@ describe("acquireSlot", () => {
   it("rejects when the connection cannot be established", async () => {
     await expect(
       acquireSlot("postgresql://nobody:x@127.0.0.1:1/none", {
+        machineId: "m1",
         repoId: "r",
         worktreePath: "/w",
         exclusive: false,

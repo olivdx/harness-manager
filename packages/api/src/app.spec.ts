@@ -24,7 +24,7 @@ beforeAll(async () => {
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
   app = await buildApp(harness);
   const p = db.prisma;
-  const mk = (n: string) => p.repo.create({ data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: n, localPath: `/tmp/${n}` } });
+  const mk = (n: string) => p.repo.create({ data: { projectKey: randomUUID(), rootCommit: randomUUID(), name: n } });
   repoId = (await mk("seeded")).id;
   emptyRepoId = (await mk("empty")).id;
   const f = await p.feature.create({
@@ -33,12 +33,13 @@ beforeAll(async () => {
   featureId = f.id;
   sessionId = (
     await p.session.create({
-      data: { repoId, worktreePath: "/tmp/seeded", branch: "b", startCommit: "abc", pid: 1 },
+      data: { repoId, machineId: "local", worktreePath: "/tmp/seeded", branch: "b", startCommit: "abc", pid: 1 },
     })
   ).id;
   runId = (
     await p.verificationRun.create({
       data: {
+        machineId: "local",
         repoId,
         featureId,
         kind: "feature",

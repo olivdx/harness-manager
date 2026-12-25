@@ -22,6 +22,8 @@ import type { Machine, MachineOps } from "./types.js";
 
 /** The id of the machine this process runs on. */
 export const LOCAL_MACHINE_ID = "local";
+/** Its name until the server names it after the host. */
+export const LOCAL_MACHINE_NAME = "This machine";
 
 /** This process's environment without `names`, whatever their case (Windows ignores it). */
 function envWithout(names: string[]): NodeJS.ProcessEnv {
@@ -77,7 +79,7 @@ export function localOps(opts: { skillsDir?: string; hideEnv?: string[] } = {}):
 export function localMachine(opts: { maxParallelRuns: number; skillsDir?: string }): Machine {
   return {
     id: LOCAL_MACHINE_ID,
-    name: "This machine",
+    name: LOCAL_MACHINE_NAME,
     maxParallelRuns: opts.maxParallelRuns,
     closed: new AbortController().signal,
     ops: localOps({ skillsDir: opts.skillsDir }),

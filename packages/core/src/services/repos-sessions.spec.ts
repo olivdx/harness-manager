@@ -16,7 +16,7 @@ const extra: { $disconnect(): Promise<void> }[] = [];
 const PID = process.pid;
 
 function deps(over: Partial<HarnessDeps> = {}): HarnessDeps {
-  return { prisma: db.prisma, databaseUrl: db.url, pid: PID, maxParallelRuns: 2, now: () => new Date(), ...over };
+  return { prisma: db.prisma, databaseUrl: db.url, pid: PID, now: () => new Date(), ...over };
 }
 async function fixture(dirName?: string): Promise<GitFixture> {
   const g = await createGitRepo(dirName ? { dirName } : {});
@@ -209,7 +209,7 @@ describe("repo identity", () => {
     const g = await fixture();
     const repos = new RepoService(deps());
     const repo = await repos.init(testMachine, g.dir, cfg("g"));
-    expect(repo.projectKey).toBe(`path:${repo.localPath}`);
+    expect(repo.projectKey).toBe(`path:local:${(await repos.resolve(testMachine, g.dir)).info.mainCheckoutPath}`);
 
     const project = randomUUID();
     await g.git(["remote", "add", "origin", https(project)]);
@@ -240,7 +240,7 @@ describe("repo identity", () => {
     const b = await cloneOf(a, https(pa));
     const repos = new RepoService(deps());
     const ra = await repos.init(testMachine, a.dir, cfg("a"));
-    // The clone was opened last, so the repo's localPath is the clone's folder.
+    // The clone was opened last, so the repo's local path is the clone's folder.
     expect((await repos.resolve(testMachine, b)).repo?.id).toBe(ra.id);
     await a.git(["remote", "set-url", "origin", https(pb)], b);
 
@@ -288,9 +288,11 @@ describe("repo identity", () => {
     const relinked = await repos.relink(testMachine, moved);
     expect(relinked).toMatchObject({
       id: repo.id,
-      localPath: r.info.mainCheckoutPath,
-      projectKey: `path:${r.info.mainCheckoutPath}`,
+      projectKey: `path:local:${r.info.mainCheckoutPath}`,
     });
+    expect(await db.prisma.repoCheckout.findMany({ where: { repoId: repo.id } })).toEqual([
+      { repoId: repo.id, machineId: "local", localPath: r.info.mainCheckoutPath },
+    ]);
     expect((await repos.resolve(testMachine, moved)).repo?.id).toBe(repo.id);
   });
 

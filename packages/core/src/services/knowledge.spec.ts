@@ -10,11 +10,11 @@ let db: TestDb;
 let svc: KnowledgeService;
 
 function deps(): HarnessDeps {
-  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
 }
 function newRepo(): Promise<Repo> {
   const id = randomUUID();
-  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}` } });
+  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}` } });
 }
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try {

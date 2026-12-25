@@ -34,7 +34,8 @@ export interface RepoSummary {
   name: string;
   description: string | null;
   status: RepoStatus;
-  localPath: string;
+  /** The repo's main checkout on each machine that has one. */
+  checkouts: Array<{ machineName: string; localPath: string }>;
   tasksDone: number;
   tasksTotal: number;
   agentsLive: number;
@@ -62,6 +63,7 @@ export interface LiveAgent {
   repoId: string;
   repoName: string;
   worktreePath: string;
+  machineName: string | null;
   branch: string | null;
   status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
@@ -75,6 +77,7 @@ export interface LiveRun {
   id: string;
   repoId: string;
   worktreePath: string;
+  machineName: string | null;
   kind: RunKind;
   command: string;
   status: "queued" | "running";
@@ -107,6 +110,7 @@ export interface FeatureRow {
   /** Skills the agent must load before the task can be verified. */
   requiredSkills: string[];
   claimWorktree: string | null;
+  machineName: string | null;
   claimBranch: string | null;
   pauseNote: string | null;
   blockedReason: string | null;
@@ -184,6 +188,7 @@ export interface Session {
   id: string;
   repoId: string;
   worktreePath: string;
+  machineName: string | null;
   status: SessionStatus;
   branch: string;
   startCommit: string;
@@ -226,6 +231,7 @@ export interface RunDetail {
   status: RunStatus;
   command: string;
   cwd: string;
+  machineName: string | null;
   shell: string | null;
   exclusive: boolean;
   pid: number | null;

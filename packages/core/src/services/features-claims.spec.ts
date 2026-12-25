@@ -15,7 +15,7 @@ let extra: PrismaClient;
 const fixtures: GitFixture[] = [];
 
 function deps(prisma: PrismaClient = db.prisma): HarnessDeps {
-  return { prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  return { prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
 }
 function services(prisma: PrismaClient = db.prisma) {
   const d = deps(prisma);
@@ -298,7 +298,7 @@ describe("FeatureService release / reopen / merged", () => {
     expect(await code(env.features.markMerged(env.repo, session, "F01"))).toBe("INVALID_STATE");
     const run = await db.prisma.verificationRun.create({
       data: {
-        repoId: env.repo.id,
+        machineId: "local", repoId: env.repo.id,
         kind: "feature",
         status: "passed",
         command: V,

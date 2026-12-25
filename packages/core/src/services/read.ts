@@ -46,7 +46,8 @@ export interface RepoSummary {
   name: string;
   description: string | null;
   status: RepoStatus;
-  localPath: string;
+  /** The repo's main checkout on each machine that has one. */
+  checkouts: Array<{ machineName: string; localPath: string }>;
   tasksDone: number;
   tasksTotal: number;
   agentsLive: number;
@@ -74,6 +75,7 @@ export interface LiveAgent {
   repoId: string;
   repoName: string;
   worktreePath: string;
+  machineName: string | null;
   branch: string | null;
   status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
@@ -94,6 +96,7 @@ export interface LiveRun {
   id: string;
   repoId: string;
   worktreePath: string;
+  machineName: string | null;
   kind: RunKind;
   command: string;
   status: "queued" | "running";
@@ -117,6 +120,8 @@ export interface FeatureRow {
   dependsOn: string[];
   requiredSkills: string[];
   claimWorktree: string | null;
+  /** The machine `claimWorktree` is on. */
+  machineName: string | null;
   claimBranch: string | null;
   pauseNote: string | null;
   blockedReason: string | null;
@@ -134,8 +139,11 @@ export interface RunStatDay {
   failed: number;
 }
 
-export type SessionDetail = Session & { events: SessionEvent[] };
-export type RunDetail = VerificationRun & { featureKey: string | null };
+/** `machineName`: the machine `worktreePath` is on. */
+export type SessionRow = Session & { machineName: string | null };
+export type SessionDetail = SessionRow & { events: SessionEvent[] };
+/** `machineName`: the machine `cwd` is on. */
+export type RunDetail = VerificationRun & { featureKey: string | null; machineName: string | null };
 export interface TimelineEntry {
   at: Date;
   kind: "state_change" | "run";
@@ -158,6 +166,13 @@ function diffStatOf(v: unknown): DiffStat | null {
   const o = v as Record<string, unknown>;
   const n = (x: unknown) => (typeof x === "number" ? x : 0);
   return { files: n(o.files), insertions: n(o.insertions), deletions: n(o.deletions) };
+}
+
+const MACHINE_NAME = { select: { name: true } } as const;
+
+/** Replaces a row's joined machine by its name. */
+function named<T extends { machine: { name: string } }>({ machine, ...row }: T): Omit<T, "machine"> & { machineName: string } {
+  return { ...row, machineName: machine.name };
 }
 
 function emptyQueue(): Record<FeatureState, number> {
@@ -185,7 +200,11 @@ export class ReadService {
     // or VerificationRun.finishedAt (a verify finishing after the last tool call), taken from the
     // aggregates below: no scan of the unbounded SessionEvent table.
     const [repos, featureG, sessionG, runG] = await Promise.all([
-      prisma.repo.findMany({ where: repoId ? { id: repoId } : {}, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+      prisma.repo.findMany({
+        where: repoId ? { id: repoId } : {},
+        include: { checkouts: { include: { machine: MACHINE_NAME }, orderBy: { machine: { name: "asc" } } } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      }),
       prisma.feature.groupBy({ by: ["repoId", "state"], where, _count: { _all: true } }),
       prisma.session.groupBy({ by: ["repoId", "status"], where, _count: { _all: true }, _max: { lastSeenAt: true } }),
       prisma.verificationRun.groupBy({
@@ -205,7 +224,7 @@ export class ReadService {
         name: r.name,
         description: r.description,
         status: r.status,
-        localPath: r.localPath,
+        checkouts: r.checkouts.map((c) => ({ machineName: c.machine.name, localPath: c.localPath })),
         tasksDone: f("passing") + f("merged"),
         tasksTotal: FEATURE_STATES.reduce((n, st) => n + f(st), 0),
         agentsLive: s("open"),
@@ -263,17 +282,17 @@ export class ReadService {
     const [sessions, wip, activeRuns, passingG] = await Promise.all([
       prisma.session.findMany({
         where: { ...repoWhere, status: "open" },
-        include: { repo: { select: { name: true } } },
+        include: { repo: { select: { name: true } }, machine: MACHINE_NAME },
         orderBy: { startedAt: "asc" },
       }),
       prisma.feature.findMany({
         where: { ...repoWhere, state: { in: ["active", "blocked"] }, claimWorktree: { not: null } },
-        include: { repo: { select: { name: true } } },
+        include: { repo: { select: { name: true } }, claimMachine: MACHINE_NAME },
         orderBy: { key: "asc" },
       }),
       prisma.verificationRun.findMany({
         where: { ...repoWhere, status: { in: ["queued", "running"] } },
-        include: { feature: { select: { key: true } } },
+        include: { feature: { select: { key: true } }, machine: MACHINE_NAME },
         orderBy: { queuedAt: "asc" },
       }),
       prisma.feature.groupBy({ by: ["repoId"], where: { ...repoWhere, state: "passing" }, _count: { _all: true } }),
@@ -286,23 +305,26 @@ export class ReadService {
           ORDER BY "sessionId", "at" DESC, "id" DESC`
       : [];
     const lastBySession = new Map(lastEvents.map((e) => [e.sessionId, e]));
-    const runKey = (rid: string, wt: string) => `${rid}\u0000${wt}`;
-    const busy = new Set(activeRuns.map((r) => runKey(r.repoId, r.cwd)));
-    const claimBy = new Map(wip.map((f) => [runKey(f.repoId, f.claimWorktree ?? ""), f]));
-    const openKeys = new Set(sessions.map((s) => runKey(s.repoId, s.worktreePath)));
+    const keyOf = (rid: string, machineId: string | null, wt: string | null) => JSON.stringify([rid, machineId, wt]);
+    const sessionKey = (s: Session) => keyOf(s.repoId, s.machineId, s.worktreePath);
+    const claimKey = (f: (typeof wip)[number]) => keyOf(f.repoId, f.claimMachineId, f.claimWorktree);
+    const busy = new Set(activeRuns.map((r) => keyOf(r.repoId, r.machineId, r.cwd)));
+    const claimBy = new Map(wip.map((f) => [claimKey(f), f]));
+    const openKeys = new Set(sessions.map(sessionKey));
 
     const agents: LiveAgent[] = sessions.map((s) => {
       const ev = lastBySession.get(s.id);
-      const f = claimBy.get(runKey(s.repoId, s.worktreePath));
+      const f = claimBy.get(sessionKey(s));
       return {
         sessionId: s.id,
         repoId: s.repoId,
         repoName: s.repo.name,
         worktreePath: s.worktreePath,
+        machineName: s.machine.name,
         branch: s.branch,
         status: liveStatus({
           lastEventAt: ev?.at ?? null,
-          hasActiveRun: busy.has(runKey(s.repoId, s.worktreePath)),
+          hasActiveRun: busy.has(sessionKey(s)),
           now,
         }),
         claim: f ? { key: f.key, behavior: f.behavior, state: f.state } : null,
@@ -313,13 +335,13 @@ export class ReadService {
     });
     for (const f of wip) {
       if (f.state !== "active") continue;
-      const wt = f.claimWorktree as string;
-      if (openKeys.has(runKey(f.repoId, wt))) continue;
+      if (openKeys.has(claimKey(f))) continue;
       agents.push({
         sessionId: null,
         repoId: f.repoId,
         repoName: f.repo.name,
-        worktreePath: wt,
+        worktreePath: f.claimWorktree as string,
+        machineName: f.claimMachine?.name ?? null,
         branch: f.claimBranch,
         status: f.pauseNote ? "paused" : "orphaned",
         claim: { key: f.key, behavior: f.behavior, state: f.state },
@@ -332,6 +354,7 @@ export class ReadService {
       id: r.id,
       repoId: r.repoId,
       worktreePath: r.cwd,
+      machineName: r.machine.name,
       kind: r.kind,
       command: r.command,
       status: r.status as "queued" | "running",
@@ -349,7 +372,10 @@ export class ReadService {
     const rows = await prisma.feature.findMany({
       where: { repoId },
       // Only what FeatureRow.passedRun returns: never the run's stdout/stderr tails (up to 64 KB each).
-      include: { passedRun: { select: { id: true, commitSha: true, branch: true, diffStat: true } } },
+      include: {
+        passedRun: { select: { id: true, commitSha: true, branch: true, diffStat: true } },
+        claimMachine: MACHINE_NAME,
+      },
       orderBy: { key: "asc" },
     });
     if (rows.length === 0) return [];
@@ -373,6 +399,7 @@ export class ReadService {
         dependsOn: strings(f.dependsOn),
         requiredSkills: skillKeys(f.requiredSkills),
         claimWorktree: f.claimWorktree,
+        machineName: f.claimMachine?.name ?? null,
         claimBranch: f.claimBranch,
         pauseNote: f.pauseNote,
         blockedReason: f.blockedReason,
@@ -417,24 +444,30 @@ export class ReadService {
     return out;
   }
 
-  sessions(repoId: string): Promise<Session[]> {
-    return this.deps.prisma.session.findMany({ where: { repoId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] });
+  async sessions(repoId: string): Promise<SessionRow[]> {
+    const rows = await this.deps.prisma.session.findMany({
+      where: { repoId },
+      include: { machine: MACHINE_NAME },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    });
+    return rows.map(named);
   }
 
-  session(id: string): Promise<SessionDetail | null> {
-    return this.deps.prisma.session.findUnique({
+  async session(id: string): Promise<SessionDetail | null> {
+    const row = await this.deps.prisma.session.findUnique({
       where: { id },
-      include: { events: { orderBy: [{ at: "asc" }, { id: "asc" }] } },
+      include: { events: { orderBy: [{ at: "asc" }, { id: "asc" }] }, machine: MACHINE_NAME },
     });
+    return row && named(row);
   }
 
   async run(id: string): Promise<RunDetail | null> {
     const r = await this.deps.prisma.verificationRun.findUnique({
       where: { id },
-      include: { feature: { select: { key: true } } },
+      include: { feature: { select: { key: true } }, machine: MACHINE_NAME },
     });
     if (!r) return null;
-    const { feature, ...rest } = r;
+    const { feature, ...rest } = named(r);
     return { ...rest, featureKey: feature?.key ?? null };
   }
 

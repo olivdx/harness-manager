@@ -27,7 +27,7 @@ interface Env {
 async function setup(): Promise<Env> {
   const git = await createGitRepo();
   fixtures.push(git);
-  const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
   const repos = new RepoService(d);
   const sessions = new SessionService(d);
   const features = new FeatureService(d, new RunService(d, { values: async () => [] }), repos);
@@ -240,7 +240,7 @@ describe("a verification whose code changed does not count", () => {
     const env = await setup();
     const w = await claimed(env, "F01", "feat/a", "wa");
     await commitIn(env, w.dir, { "done.txt": "x" }, "add done");
-    const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+    const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
     const runs = new RunService(d, { values: async () => [] });
     const blocker = await runs.start({
       repo: env.repo, sessionId: null, machine: testMachine, worktreePath: env.main.info.worktreePath, kind: "check", timeoutSec: 60, exclusive: true,
@@ -430,14 +430,14 @@ function hookedFeatures(afterRead: () => Promise<unknown>): FeatureService {
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
     },
   });
-  const d: HarnessDeps = { prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  const d: HarnessDeps = { prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
   return new FeatureService(d, new RunService(d, { values: async () => [] }), new RepoService(d));
 }
 
 async function mkRun(env: Env, featureId: string, over: Partial<Prisma.VerificationRunUncheckedCreateInput>): Promise<VerificationRun> {
   return db.prisma.verificationRun.create({
     data: {
-      repoId: env.repo.id,
+      machineId: "local", repoId: env.repo.id,
       kind: "feature",
       status: "passed",
       command: VERIFY,
