@@ -31,7 +31,7 @@ export const skillTools: ToolDef[] = [
     input: { repoRoot, name: skillName },
     async handler(args, ctx) {
       await touchIfOpen(ctx, args.repoRoot);
-      return { data: await ctx.harness.skills.get(args.name) };
+      return { data: await ctx.harness.skills.get(args.name, ctx.machine) };
     },
   },
   {
@@ -45,13 +45,13 @@ export const skillTools: ToolDef[] = [
     },
     async handler(args, ctx) {
       await touchIfOpen(ctx, args.repoRoot);
-      const file = await ctx.harness.skills.file(args.name, args.path);
+      const file = await ctx.harness.skills.file(args.name, args.path, ctx.machine);
       if (!file.isText) {
         throw new HarnessError({
           code: "VALIDATION",
           error: `File "${file.path}" of skill "${args.name}" is binary`,
           why: "harness_get_skill_file only returns text files.",
-          fix: `Read it from disk: ${file.absPath}`,
+          fix: `Read it from disk: ${file.absPath}${file.warning ? ` (${file.warning})` : ""}`,
         });
       }
       return { data: file };

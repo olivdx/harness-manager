@@ -58,8 +58,11 @@ export interface InstalledSkillSummary {
 export interface InstalledSkill extends InstalledSkillSummary {
   sourceUrl: string;
   body: string;
+  /** On the machine that asked. */
   baseDir: string;
   files: Array<{ path: string; size: number; isText: boolean }>;
+  /** Set when the files in `baseDir` may be missing or old. */
+  warning?: string;
 }
 
 export interface SkillFileView {
@@ -67,7 +70,10 @@ export interface SkillFileView {
   size: number;
   isText: boolean;
   text: string | null;
+  /** On the machine that asked. */
   absPath: string;
+  /** Set when the file at `absPath` may be missing or old. */
+  warning?: string;
 }
 
 interface FetchedCatalog {
@@ -77,8 +83,11 @@ interface FetchedCatalog {
   warnings: CatalogWarning[];
 }
 
-/** The key of `skillTrees`; also the skill's key in the database. */
-const treeKey = (source: string, skill: string) => `${source}:${skill}`;
+/** The source and skill of a key of `skillTrees`, which is also the skill's key; a source name has no colon. */
+function splitTreeKey(key: string): [source: string, skill: string] {
+  const at = key.indexOf(":");
+  return [key.slice(0, at), key.slice(at + 1)];
+}
 const toMachine = (files: Array<{ path: string; content: Uint8Array }>) =>
   files.map((f) => ({ path: f.path, contentBase64: Buffer.from(f.content).toString("base64") }));
 
@@ -120,19 +129,24 @@ export class SkillService {
   constructor(
     private readonly deps: HarnessDeps,
     private readonly fetcher: SkillFetcher,
-    /** Where installed skills are mirrored on disk. */
-    private readonly machine: Machine,
+    /** Gets every installed skill at once; other machines get a skill when they load it. */
+    private readonly local: Machine,
     private readonly limits: SkillLimits = DEFAULT_SKILL_LIMITS,
+    /** The machines connected now. */
+    private readonly connected: () => Machine[] = () => [],
   ) {}
 
-  /** Runs write operations on one source one at a time (this process is the only writer). */
-  private serial<T>(sourceId: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.locks.get(sourceId) ?? Promise.resolve();
+  /**
+   * Runs the operations with one key one at a time (this process is the only writer). Keys are a source's id,
+   * for changes to the database, and a machine with a skill, for that folder; the second may run inside the first.
+   */
+  private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
     const tail = next.catch(() => {});
-    this.locks.set(sourceId, tail);
+    this.locks.set(key, tail);
     void tail.then(() => {
-      if (this.locks.get(sourceId) === tail) this.locks.delete(sourceId);
+      if (this.locks.get(key) === tail) this.locks.delete(key);
     });
     return next;
   }
@@ -409,10 +423,10 @@ export class SkillService {
         });
       }
     });
-    for (const { entry, files } of prepared) {
+    for (const { entry } of prepared) {
       // The database is the source of truth: a folder that cannot be written now (e.g. locked on Windows)
       // keeps its old tree record, so get() and syncMirror() rewrite it later.
-      await this.machine.ops.writeSkill(s.name, entry.name, toMachine(files), entry.treeSha).catch(() => undefined);
+      await this.align(this.local, `${s.name}:${entry.name}`, { rewrite: true }).catch(() => undefined);
     }
 
     const fresh = await this.requireSource(s.id);
@@ -467,12 +481,17 @@ export class SkillService {
     });
   }
 
+  /**
+   * Uninstalled once the database says so. The other connected machines remove their copy in the background, as
+   * one of them may take a minute to fail; what a machine keeps is pruned when it connects again.
+   */
   async uninstall(key: string): Promise<void> {
     const k = await this.requireSkill(key);
     await this.serial(k.sourceId, async () => {
-      const s = await this.requireSource(k.sourceId);
       await this.deps.prisma.skill.delete({ where: { id: k.id } });
-      await this.machine.ops.removeSkill(s.name, k.name);
+      const drop = (machine: Machine) => this.align(machine, key).catch(() => undefined);
+      for (const machine of this.connected()) if (machine !== this.local) void drop(machine);
+      await drop(this.local);
     });
   }
 
@@ -493,7 +512,8 @@ export class SkillService {
     throw await skillNotFound(this.deps.prisma, key);
   }
 
-  async get(key: string): Promise<InstalledSkill> {
+  /** The skill, with its files brought up to date on `machine`, where the agent runs its scripts. */
+  async get(key: string, machine: Machine): Promise<InstalledSkill> {
     const k = await this.requireSkill(key);
     const [s, files] = await Promise.all([
       this.requireSource(k.sourceId),
@@ -501,49 +521,83 @@ export class SkillService {
     ]);
     // Code-unit order (as the scanner lists them), not the database collation.
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    // Agents run the skill's scripts from baseDir: bring a missing or drifted folder back in line first.
-    await this.repairMirror(k, s.name).catch(() => undefined);
-    const baseDir = await this.machine.ops.skillPath(s.name, k.name);
-    return { ...this.summary(k, s), sourceUrl: s.url, body: k.body, baseDir, files };
+    const delivered = await this.deliver(machine, key);
+    const baseDir = await machine.ops.skillPath(s.name, k.name);
+    return { ...this.summary(k, s), sourceUrl: s.url, body: k.body, baseDir, files, ...delivered };
   }
 
-  async file(key: string, filePath: string): Promise<SkillFileView> {
+  /** One file of the skill, whose files are brought up to date on `machine`. */
+  async file(key: string, filePath: string, machine: Machine): Promise<SkillFileView> {
     const k = await this.requireSkill(key);
     const s = await this.requireSource(k.sourceId);
     const row = await this.deps.prisma.skillFile.findUnique({ where: { skillId_path: { skillId: k.id, path: filePath } } });
     if (!row) throw notFound(`File "${filePath}" of skill "${key}"`, "Use a path from the skill's files list.");
     const content = Buffer.from(row.content);
+    const delivered = await this.deliver(machine, key);
     return {
       path: row.path,
       size: row.size,
       isText: row.isText,
       text: row.isText ? content.toString("utf8") : null,
-      absPath: await this.machine.ops.skillPath(s.name, k.name, row.path),
+      absPath: await machine.ops.skillPath(s.name, k.name, row.path),
+      ...delivered,
     };
   }
 
   /**
-   * Rewrites the skill's mirror folder from the database when its recorded tree differs (missing or drifted).
-   * Runs in the source's write queue so it never interleaves with an install, update or uninstall.
+   * Brings the machine's folder of one skill in line with what the database holds now: writes it when its tree
+   * differs (`rewrite`: always), removes it when the skill is not installed. One at a time per machine and skill,
+   * so the last one to run leaves the current state, whatever order they were asked for. True when it wrote.
    */
-  private async repairMirror(k: Skill, sourceName: string, trees?: Record<string, string>): Promise<boolean> {
-    const { ops } = this.machine;
-    if ((trees ?? (await ops.skillTrees()))[treeKey(sourceName, k.name)] === k.treeSha) return false;
-    return this.serial(k.sourceId, async () => {
-      const cur = await this.deps.prisma.skill.findUnique({ where: { id: k.id } });
-      if (!cur || (await ops.skillTrees())[treeKey(sourceName, cur.name)] === cur.treeSha) return false;
-      const files = await this.deps.prisma.skillFile.findMany({ where: { skillId: cur.id } });
-      await ops.writeSkill(sourceName, cur.name, toMachine(files), cur.treeSha);
+  private align(machine: Machine, key: string, opts: { rewrite?: boolean } = {}): Promise<boolean> {
+    const { ops } = machine;
+    return this.serial(JSON.stringify([machine.id, key]), async () => {
+      const k = await this.deps.prisma.skill.findUnique({ where: { key }, include: { source: true } });
+      if (!k) {
+        const [source, name] = splitTreeKey(key);
+        await ops.removeSkill(source, name);
+        return false;
+      }
+      if (!opts.rewrite && (await ops.skillTrees())[key] === k.treeSha) return false;
+      const files = await this.deps.prisma.skillFile.findMany({ where: { skillId: k.id } });
+      await ops.writeSkill(k.source.name, k.name, toMachine(files), k.treeSha);
       return true;
     });
   }
 
-  /** Rewrites the mirror folder of every installed skill whose folder is missing or out of date. */
-  async syncMirror(): Promise<{ written: number }> {
-    const rows = await this.deps.prisma.skill.findMany({ include: { source: true } });
-    const trees = await this.machine.ops.skillTrees();
+  /** Aligns the skill's folder before an agent uses it; a failure is a warning, because the content is still good. */
+  private async deliver(machine: Machine, key: string): Promise<{ warning?: string }> {
+    try {
+      await this.align(machine, key);
+      return {};
+    } catch (e) {
+      const reason = e instanceof HarnessError ? e.error : e instanceof Error ? e.message : String(e);
+      return { warning: `The skill's files could not be written to this machine: ${reason}` };
+    }
+  }
+
+  /** Writes every installed skill whose folder on the machine is missing or out of date. */
+  async syncMirror(machine: Machine): Promise<{ written: number }> {
+    const rows = await this.deps.prisma.skill.findMany({ select: { key: true, treeSha: true } });
+    const trees = await machine.ops.skillTrees();
     let written = 0;
-    for (const k of rows) if (await this.repairMirror(k, k.source.name, trees)) written++;
+    for (const k of rows) if (trees[k.key] !== k.treeSha && (await this.align(machine, k.key))) written++;
     return { written };
+  }
+
+  /**
+   * Removes the skills the machine still has but the database does not, e.g. uninstalled while it was away.
+   * Rejects with the first failure, after trying them all.
+   */
+  async prune(machine: Machine): Promise<{ removed: string[] }> {
+    // The machine first: a skill installed in between is then not taken for a removed one.
+    const present = Object.keys(await machine.ops.skillTrees());
+    const rows = await this.deps.prisma.skill.findMany({ where: { key: { in: present } }, select: { key: true } });
+    const installed = new Set(rows.map((k) => k.key));
+    const removed = present.filter((key) => !installed.has(key)).sort();
+    const results = await Promise.allSettled(removed.map((key) => this.align(machine, key)));
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+    return { removed };
   }
 }

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest, type InitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { defaultMaxParallelRuns, isAllowedHost, isAllowedOrigin, type Harness } from "@harness/core";
+import { defaultMaxParallelRuns, isAllowedHost, isAllowedOrigin, type Harness, type Machine } from "@harness/core";
 import { HEADERS, PROTOCOL_VERSION } from "@harness/core/machine";
 import { createOwnership } from "./ownership.js";
 import { linkRemoteMachine } from "./remote-machine.js";
@@ -215,6 +215,14 @@ export function createMcpHttpHandler(harness: Harness, opts: McpHttpOptions = {}
     } finally {
       if (s.mcpId === undefined) await end(s);
     }
+    if (s.keyOf !== null && !s.released) pruneSkills(machine);
+  }
+
+  /** In the background: removes the skills that were uninstalled while the machine was away. */
+  function pruneSkills(machine: Machine): void {
+    const failed = report(`removing uninstalled skills from ${machine.name}`);
+    // A client that is gone again is no failure: its next connection prunes.
+    void harness.skills.prune(machine).catch((e: unknown) => machine.closed.aborted || failed(e));
   }
 
   const timer =
