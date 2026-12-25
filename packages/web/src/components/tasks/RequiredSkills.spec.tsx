@@ -13,6 +13,7 @@ const row = (requiredSkills: string[]): FeatureRow => ({
   dependsOn: [],
   requiredSkills,
   claimWorktree: null,
+  machineName: null,
   claimBranch: null,
   pauseNote: null,
   blockedReason: null,

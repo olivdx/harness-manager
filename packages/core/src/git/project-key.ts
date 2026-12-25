@@ -14,7 +14,14 @@ export function remoteProjectKey(remoteUrl: string | null): string | null {
   return m ? `${m[1]}/${m[2]!.replace(TAIL, "")}`.toLowerCase() : null;
 }
 
-/** The key of a repo without a hosted remote: its main checkout (a normalized path). */
-export function pathProjectKey(mainCheckoutPath: string): string {
-  return `path:${mainCheckoutPath}`;
+/** Starts the key of every repo without a hosted remote, whatever its machine. */
+export const PATH_PREFIX = "path:";
+
+/** The key of a repo without a hosted remote: its machine and its main checkout there (as that machine gave it). */
+export function pathProjectKey(machineId: string, mainCheckoutPath: string): string {
+  return `${PATH_PREFIX}${machineId}:${mainCheckoutPath}`;
+}
+
+export function isPathKey(projectKey: string): boolean {
+  return projectKey.startsWith(PATH_PREFIX);
 }

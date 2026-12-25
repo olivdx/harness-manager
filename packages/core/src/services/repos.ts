@@ -1,7 +1,7 @@
 import { HarnessError } from "../errors.js";
 import type { Prisma, Repo } from "../generated/prisma/client.js";
 import { DEFAULT_AGENTS } from "../domain/default-agents.js";
-import { pathProjectKey, remoteProjectKey } from "../git/project-key.js";
+import { isPathKey, PATH_PREFIX, pathProjectKey, remoteProjectKey } from "../git/project-key.js";
 import type { HarnessDeps } from "../harness.js";
 import type { Checkout, Machine } from "../machine/types.js";
 import {
@@ -33,7 +33,7 @@ export class RepoService {
             projectKey,
             rootCommit: info.rootCommit,
             name: input.name,
-            localPath: info.mainCheckoutPath,
+            checkouts: { create: { machineId: machine.id, localPath: info.mainCheckoutPath } },
             remoteUrl: info.remoteUrl,
             mainBranch: input.mainBranch ?? null,
             description: input.description ?? null,
@@ -70,8 +70,8 @@ export class RepoService {
 
   /**
    * The registered repo this checkout belongs to: the same hosted project, whatever its folder or root
-   * commit; else the same folder and root commit (its remote was added or removed). A remote that now
-   * names another project is never matched: it may be a new project split from this one.
+   * commit; else the same folder of this machine and root commit (its remote was added or removed). A
+   * remote that now names another project is never matched: it may be a new project split from this one.
    */
   private async findRegistered(info: Checkout): Promise<Repo | null> {
     const { prisma } = this.deps;
@@ -81,25 +81,27 @@ export class RepoService {
       sameProject ??
       (await prisma.repo.findFirst({
         where: {
-          localPath: info.mainCheckoutPath,
+          checkouts: { some: at(info) },
           rootCommit: info.rootCommit,
-          ...(projectKey ? { projectKey: { startsWith: pathProjectKey("") } } : {}),
+          ...(projectKey ? { projectKey: { startsWith: PATH_PREFIX } } : {}),
         },
         orderBy: { updatedAt: "desc" },
       }))
     );
   }
 
-  /** A repo that is probably this one, but only the user can tell: same folder, or a moved one without a remote. */
+  /**
+   * A repo that is probably this one, but only the user can tell: same folder of this machine, or one
+   * without a remote that moved, here or from another machine.
+   */
   private async findRelinkCandidate(info: Checkout): Promise<Repo | null> {
     const { prisma } = this.deps;
     const orderBy = { updatedAt: "desc" } as const;
-    const samePath = await prisma.repo.findFirst({ where: { localPath: info.mainCheckoutPath }, orderBy });
+    const samePath = await prisma.repo.findFirst({ where: { checkouts: { some: at(info) } }, orderBy });
     if (samePath || remoteProjectKey(info.remoteUrl)) return samePath;
-    return prisma.repo.findFirst({
-      where: { rootCommit: info.rootCommit, projectKey: { startsWith: pathProjectKey("") } },
-      orderBy,
-    });
+    const moved = (prefix: string) =>
+      prisma.repo.findFirst({ where: { rootCommit: info.rootCommit, projectKey: { startsWith: prefix } }, orderBy });
+    return (await moved(pathProjectKey(info.machine.id, ""))) ?? moved(PATH_PREFIX);
   }
 
   async resolve(
@@ -112,19 +114,48 @@ export class RepoService {
 
     const projectKey = remoteProjectKey(info.remoteUrl);
     const patch: Prisma.RepoUpdateInput = {};
-    if (repo.localPath !== info.mainCheckoutPath) patch.localPath = info.mainCheckoutPath;
     if (repo.rootCommit !== info.rootCommit) patch.rootCommit = info.rootCommit;
     if (info.remoteUrl && repo.remoteUrl !== info.remoteUrl) patch.remoteUrl = info.remoteUrl;
     if (projectKey && repo.projectKey !== projectKey) patch.projectKey = projectKey;
-    if (Object.keys(patch).length === 0) return { info, repo, relinkCandidate: null };
-    const updated = await this.deps.prisma.repo.update({ where: { id: repo.id }, data: patch });
+    const known = await this.deps.prisma.repoCheckout.findUnique({ where: { repoId_machineId: idAt(repo, info) } });
+    const moved = known?.localPath !== info.mainCheckoutPath;
+    if (!moved && Object.keys(patch).length === 0) return { info, repo, relinkCandidate: null };
+    // updatedAt also when only the folder changed: the repo last seen in a folder wins it (orderBy above).
+    const [updated] = await this.deps.prisma.$transaction([
+      this.deps.prisma.repo.update({ where: { id: repo.id }, data: { ...patch, updatedAt: new Date() } }),
+      ...(moved ? [this.saveCheckout(repo, info)] : []),
+    ]);
     return { info, repo: updated, relinkCandidate: null };
   }
 
   async require(machine: Machine, repoRoot: string): Promise<{ info: Checkout; repo: Repo }> {
     const { info, repo, relinkCandidate } = await this.resolve(machine, repoRoot);
     if (repo) return { info, repo };
-    throw notRegistered(info, relinkCandidate);
+    throw notRegistered(info, relinkCandidate, relinkCandidate && (await this.whereIs(relinkCandidate, info)));
+  }
+
+  /** Atomic (INSERT ... ON CONFLICT): several clients of a machine may open the repo there for the first time. */
+  private saveCheckout(repo: Repo, info: Checkout) {
+    const localPath = info.mainCheckoutPath;
+    return this.deps.prisma.repoCheckout.upsert({
+      where: { repoId_machineId: idAt(repo, info) },
+      create: { ...idAt(repo, info), localPath },
+      update: { localPath },
+    });
+  }
+
+  /** The repo's known folders, for a message read on `info`'s machine. */
+  private async whereIs(repo: Repo, info: Checkout): Promise<string> {
+    const checkouts = await this.deps.prisma.repoCheckout.findMany({
+      where: { repoId: repo.id },
+      include: { machine: { select: { name: true } } },
+      orderBy: { machineId: "asc" },
+    });
+    return (
+      checkouts
+        .map((c) => (c.machineId === info.machine.id ? c.localPath : `${c.localPath} on ${c.machine.name}`))
+        .join(" and ") || "an unknown folder"
+    );
   }
 
   async relink(machine: Machine, repoRoot: string): Promise<Repo> {
@@ -138,18 +169,23 @@ export class RepoService {
         fix: "Ask the user whether to register it with harness_init; do not run harness_init without their approval.",
       });
     }
-    return this.deps.prisma.repo.update({
-      where: { id: relinkCandidate.id },
-      data: {
-        // Without a hosted remote now, a project the repo was registered as is still its best name.
-        projectKey:
-          remoteProjectKey(info.remoteUrl) ??
-          (isPathKey(relinkCandidate.projectKey) ? projectKeyOf(info) : relinkCandidate.projectKey),
-        rootCommit: info.rootCommit,
-        localPath: info.mainCheckoutPath,
-        remoteUrl: info.remoteUrl ?? relinkCandidate.remoteUrl,
-      },
-    });
+    const { prisma } = this.deps;
+    // Without a hosted remote now, a project the repo was registered as is still its best name.
+    const projectKey =
+      remoteProjectKey(info.remoteUrl) ??
+      (isPathKey(relinkCandidate.projectKey) ? projectKeyOf(info) : relinkCandidate.projectKey);
+    const [relinked] = await prisma.$transaction([
+      prisma.repo.update({
+        where: { id: relinkCandidate.id },
+        data: { projectKey, rootCommit: info.rootCommit, remoteUrl: info.remoteUrl ?? relinkCandidate.remoteUrl },
+      }),
+      this.saveCheckout(relinkCandidate, info),
+      // Without a hosted remote the repo is on one machine only: it moved here.
+      ...(isPathKey(projectKey)
+        ? [prisma.repoCheckout.deleteMany({ where: { repoId: relinkCandidate.id, machineId: { not: machine.id } } })]
+        : []),
+    ]);
+    return relinked;
   }
 
   async updateConfig(repo: Repo, raw: RepoConfigPatch): Promise<Repo> {
@@ -178,17 +214,22 @@ export class RepoService {
   }
 }
 
+/** The main checkout, as a RepoCheckout filter. */
+function at(info: Checkout): { machineId: string; localPath: string } {
+  return { machineId: info.machine.id, localPath: info.mainCheckoutPath };
+}
+
+function idAt(repo: Repo, info: Checkout): { repoId: string; machineId: string } {
+  return { repoId: repo.id, machineId: info.machine.id };
+}
+
 /** The only place that ties a worktree to its machine. */
 async function checkout(machine: Machine, repoRoot: string): Promise<Checkout> {
   return { ...(await machine.ops.inspectWorktree(repoRoot)), machine };
 }
 
 function projectKeyOf(info: Checkout): string {
-  return remoteProjectKey(info.remoteUrl) ?? pathProjectKey(info.mainCheckoutPath);
-}
-
-function isPathKey(projectKey: string): boolean {
-  return projectKey.startsWith(pathProjectKey(""));
+  return remoteProjectKey(info.remoteUrl) ?? pathProjectKey(info.machine.id, info.mainCheckoutPath);
 }
 
 function alreadyRegistered(repo: Repo, info: Checkout): HarnessError {
@@ -203,12 +244,12 @@ function alreadyRegistered(repo: Repo, info: Checkout): HarnessError {
   });
 }
 
-function notRegistered(info: Checkout, candidate: Repo | null): HarnessError {
+function notRegistered(info: Checkout, candidate: Repo | null, whereIs: string | null): HarnessError {
   return new HarnessError({
     code: "REPO_NOT_REGISTERED",
     error: "This repo is not registered with the harness",
     why: candidate
-      ? `No repo matches ${projectKeyOf(info)} with root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${candidate.localPath} (its remote changed, its history was rewritten, or its folder moved).`
+      ? `No repo matches ${projectKeyOf(info)} with root commit ${info.rootCommit}, but "${candidate.name}" is registered at ${whereIs} (its remote changed, its history was rewritten, or its folder moved).`
       : `No repo is registered as ${projectKeyOf(info)} (root commit ${info.rootCommit}).`,
     fix: candidate
       ? `Ask the user whether to relink "${candidate.name}" to this checkout, then call harness_relink.`

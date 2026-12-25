@@ -108,7 +108,7 @@ describe("ContextService.getContext", () => {
     await db.prisma.feature.updateMany({ where: { repoId: repo.id, key: "F01" }, data: { pauseNote: "tests half written", description: "- [ ] Step 1" } });
     const run = await db.prisma.verificationRun.create({
       data: {
-        repoId: repo.id, sessionId: ghost.id, kind: "feature", status: "running", command: VERIFY,
+        machineId: "local", repoId: repo.id, sessionId: ghost.id, kind: "feature", status: "running", command: VERIFY,
         cwd: ra.info.worktreePath, pid: 999999, branch: "feat/a", commitSha: ra.info.headSha, dirty: false,
       },
     });
@@ -178,7 +178,7 @@ describe("ContextService.getContext", () => {
     await git.git(["commit", "-m", "work"], wa);
     const sha = await headOf(wa);
     const run = await db.prisma.verificationRun.create({
-      data: { repoId: repo.id, kind: "feature", status: "passed", command: VERIFY, cwd: wa, branch: "feat/a", commitSha: sha, dirty: false, diffStat: { files: 1 } },
+      data: { machineId: "local", repoId: repo.id, kind: "feature", status: "passed", command: VERIFY, cwd: wa, branch: "feat/a", commitSha: sha, dirty: false, diffStat: { files: 1 } },
     });
     const f1 = await db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: repo.id, key: "F01" } } });
     await db.prisma.feature.update({ where: { id: f1.id }, data: { state: "passing", passedRunId: run.id } });

@@ -18,7 +18,7 @@ beforeAll(async () => {
 afterAll(() => db.dispose());
 
 async function session(repoId: string, worktreePath: string) {
-  return db.prisma.session.create({ data: { repoId, worktreePath, branch: "b", startCommit: "c", pid: 1 } });
+  return db.prisma.session.create({ data: { repoId, machineId: "local", worktreePath, branch: "b", startCommit: "c", pid: 1 } });
 }
 
 const load = (sessionId: string, name: string, ok = true) =>
@@ -48,7 +48,7 @@ describe("assertInstalled", () => {
 
 describe("checkLoaded", () => {
   it("counts only successful loads of this session", async () => {
-    const repo = await db.prisma.repo.create({ data: { projectKey: "k", rootCommit: "c", name: "r", localPath: "p" } });
+    const repo = await db.prisma.repo.create({ data: { projectKey: "k", rootCommit: "c", name: "r" } });
     const mine = await session(repo.id, "w1");
     const other = await session(repo.id, "w2");
     await load(mine.id, "kit:alpha");

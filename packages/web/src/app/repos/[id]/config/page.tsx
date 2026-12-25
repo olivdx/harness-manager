@@ -62,7 +62,7 @@ export default async function ConfigPage({ params }: { params: Promise<{ id: str
         <Facts
           className="p-5"
           items={[
-            { label: "Local path", value: mono(r.localPath), wide: true },
+            { label: "Local path", value: mono(r.checkouts.map((c) => c.localPath).join(", ") || null), wide: true },
             { label: "Main branch", value: mono(r.mainBranch) },
             { label: "Shell", value: mono(r.shell) },
             { label: "Remote", value: mono(r.remoteUrl), wide: true },

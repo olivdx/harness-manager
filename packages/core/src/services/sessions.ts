@@ -14,11 +14,16 @@ export interface CloseData {
   forceReason?: string;
 }
 
+/** A worktree is a path on a machine: the same path elsewhere is another worktree. */
+function worktreeOf(info: Checkout): { machineId: string; worktreePath: string } {
+  return { machineId: info.machine.id, worktreePath: info.worktreePath };
+}
+
 export class SessionService {
   constructor(private readonly deps: HarnessDeps) {}
 
-  findOpen(repoId: string, worktreePath: string): Promise<Session | null> {
-    return this.deps.prisma.session.findFirst({ where: { repoId, worktreePath, status: "open" } });
+  findOpen(repoId: string, info: Checkout): Promise<Session | null> {
+    return this.deps.prisma.session.findFirst({ where: { repoId, ...worktreeOf(info), status: "open" } });
   }
 
   async openOrReuse(
@@ -26,21 +31,21 @@ export class SessionService {
     info: Checkout,
   ): Promise<{ session: Session; reused: boolean; previous: Session | null }> {
     const { prisma, now, pid } = this.deps;
-    const existing = await this.findOpen(repo.id, info.worktreePath);
+    const existing = await this.findOpen(repo.id, info);
     if (existing) {
       const session = await prisma.session.update({
         where: { id: existing.id },
         data: { pid, lastSeenAt: now() },
       });
-      return { session, reused: true, previous: await this.previous(repo.id, info.worktreePath) };
+      return { session, reused: true, previous: await this.previous(repo.id, info) };
     }
-    const previous = await this.previous(repo.id, info.worktreePath);
+    const previous = await this.previous(repo.id, info);
     try {
       const at = now();
       const session = await prisma.session.create({
         data: {
           repoId: repo.id,
-          worktreePath: info.worktreePath,
+          ...worktreeOf(info),
           branch: info.branch ?? "HEAD",
           startCommit: info.headSha,
           pid,
@@ -51,21 +56,21 @@ export class SessionService {
       return { session, reused: false, previous };
     } catch (e) {
       if (!isUniqueViolation(e, "worktreePath")) throw e;
-      const winner = await this.findOpen(repo.id, info.worktreePath);
+      const winner = await this.findOpen(repo.id, info);
       if (!winner) throw e;
       return { session: winner, reused: true, previous };
     }
   }
 
-  private previous(repoId: string, worktreePath: string): Promise<Session | null> {
+  private previous(repoId: string, info: Checkout): Promise<Session | null> {
     return this.deps.prisma.session.findFirst({
-      where: { repoId, worktreePath, status: { not: "open" } },
+      where: { repoId, ...worktreeOf(info), status: { not: "open" } },
       orderBy: { startedAt: "desc" },
     });
   }
 
   async requireOpen(repo: Repo, info: Checkout): Promise<Session> {
-    const open = await this.findOpen(repo.id, info.worktreePath);
+    const open = await this.findOpen(repo.id, info);
     if (!open) {
       throw new HarnessError({
         code: "NO_OPEN_SESSION",
@@ -82,7 +87,7 @@ export class SessionService {
 
   /** Like requireOpen, but a worktree without an open session is not an error: returns null. */
   async touchOpen(repo: Repo, info: Checkout): Promise<Session | null> {
-    const open = await this.findOpen(repo.id, info.worktreePath);
+    const open = await this.findOpen(repo.id, info);
     if (!open) return null;
     return this.deps.prisma.session.update({
       where: { id: open.id },

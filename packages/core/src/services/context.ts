@@ -6,7 +6,7 @@ import type { Machine } from "../machine/types.js";
 import type { CheckCommand } from "../schemas/index.js";
 import { budgetSkills, type SkillListing, type SkillSourceListing } from "../skills/catalog.js";
 import type { ChecksService } from "./checks.js";
-import type { FeatureService } from "./features.js";
+import { isHeldBy, type FeatureService } from "./features.js";
 import type { KnowledgeService } from "./knowledge.js";
 import type { RepoService } from "./repos.js";
 import { skillKeys } from "./required-skills.js";
@@ -45,7 +45,7 @@ export interface ManagedContext {
   queue: Record<FeatureState, number>;
   /** At least one feature and none is not_started/active/blocked. */
   done: boolean;
-  activeElsewhere: Array<{ key: string; worktreePath: string; branch: string | null; state: FeatureState }>;
+  activeElsewhere: Array<{ key: string; worktreePath: string; machineName: string | null; branch: string | null; state: FeatureState }>;
   nextReady: Array<{ key: string; behavior: string }>;
   readyToMerge: Array<{ key: string; branch: string | null; commitSha: string; diffStat: unknown }>;
   notes: { knownIssues: string[]; nextSteps: string[] };
@@ -159,7 +159,11 @@ export class ContextService {
     await this.features.refreshGitState(repo, info, session.id);
 
     const [all, nextReady, passing, notes, decisions, docs, agents, installed, secrets, readiness, mainBranch] = await Promise.all([
-      prisma.feature.findMany({ where: { repoId: repo.id }, orderBy: { key: "asc" } }),
+      prisma.feature.findMany({
+        where: { repoId: repo.id },
+        include: { claimMachine: { select: { name: true } } },
+        orderBy: { key: "asc" },
+      }),
       this.features.list(repo.id, { ready: true }),
       prisma.feature.findMany({
         where: { repoId: repo.id, state: "passing" },
@@ -181,7 +185,7 @@ export class ContextService {
     const done = all.length > 0 && queue.not_started + queue.active + queue.blocked === 0;
 
     const held = (f: (typeof all)[number]) => f.state === "active" || f.state === "blocked";
-    const mine = all.find((f) => held(f) && f.claimWorktree === info.worktreePath) ?? null;
+    const mine = all.find((f) => held(f) && isHeldBy(f, info)) ?? null;
 
     const repoSkills = skillKeys(repo.requiredSkills);
     const claimSkills = skillKeys(mine?.requiredSkills);
@@ -255,8 +259,8 @@ export class ContextService {
       done,
       // Unclaimed blocked tasks (created blocked, or whose worktree vanished) are nobody's work in progress.
       activeElsewhere: all.flatMap((f) =>
-        held(f) && f.claimWorktree !== null && f.claimWorktree !== info.worktreePath
-          ? [{ key: f.key, worktreePath: f.claimWorktree, branch: f.claimBranch, state: f.state }]
+        held(f) && f.claimWorktree !== null && !isHeldBy(f, info)
+          ? [{ key: f.key, worktreePath: f.claimWorktree, machineName: f.claimMachine?.name ?? null, branch: f.claimBranch, state: f.state }]
           : [],
       ),
       nextReady: nextReady.slice(0, 5).map((f) => ({ key: f.key, behavior: f.behavior })),

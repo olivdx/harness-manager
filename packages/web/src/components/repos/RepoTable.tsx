@@ -18,7 +18,7 @@ function columns(now: number): Array<Column<RepoSummary>> {
           <Link href={repoHref(r)} className="shrink-0 font-medium text-fg transition-colors hover:text-accent">
             {r.name}
           </Link>
-          <span className="min-w-0 truncate text-muted">{r.description ?? r.localPath}</span>
+          <span className="min-w-0 truncate text-muted">{r.description ?? r.checkouts[0]?.localPath}</span>
         </span>
       ),
     },

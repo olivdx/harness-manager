@@ -10,11 +10,11 @@ let svc: ReadService;
 const NOW = new Date("2026-06-15T12:00:00.000Z");
 
 function deps(): HarnessDeps {
-  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => NOW };
+  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => NOW };
 }
 function newRepo(extra: Partial<Prisma.RepoUncheckedCreateInput> = {}): Promise<Repo> {
   const id = randomUUID();
-  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}`, localPath: `/tmp/${id}`, ...extra } });
+  return db.prisma.repo.create({ data: { projectKey: id, rootCommit: id, name: `r-${id}`, ...extra } });
 }
 let n = 0;
 function feat(repoId: string, state: FeatureState, extra: Record<string, unknown> = {}) {
@@ -26,7 +26,7 @@ function feat(repoId: string, state: FeatureState, extra: Record<string, unknown
 function run(repoId: string, status: RunStatus, extra: Record<string, unknown> = {}) {
   return db.prisma.verificationRun.create({
     data: {
-      repoId,
+      machineId: "local", repoId,
       kind: "feature",
       status,
       command: "true",
@@ -40,7 +40,7 @@ function run(repoId: string, status: RunStatus, extra: Record<string, unknown> =
 }
 function session(repoId: string, worktreePath: string, extra: Record<string, unknown> = {}) {
   return db.prisma.session.create({
-    data: { repoId, worktreePath, branch: "feat/x", startCommit: "c0", pid: 1, ...extra },
+    data: { machineId: "local", repoId, worktreePath, branch: "feat/x", startCommit: "c0", pid: 1, ...extra },
   });
 }
 
@@ -72,7 +72,7 @@ describe("listRepos / repo", () => {
     await feat(repo.id, "merged");
     await feat(repo.id, "not_started");
     await feat(repo.id, "not_started");
-    await feat(repo.id, "active", { claimWorktree: `/wt/${repo.id}/a` });
+    await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: `/wt/${repo.id}/a` });
     const s = await session(repo.id, `/wt/${repo.id}/a`);
     await session(repo.id, "/wt/old", { status: "unclean" });
     await run(repo.id, "running");
@@ -145,8 +145,8 @@ describe("live", () => {
   it("reports sessions with status/claim, orphaned claims and active runs", async () => {
     const repo = await newRepo();
     const wa = `/wt/${repo.id}/a`, wo = `/wt/${repo.id}/o`, wz = `/wt/${repo.id}/z`;
-    const f1 = await feat(repo.id, "active", { claimWorktree: wa, claimBranch: "feat/a" });
-    await feat(repo.id, "active", { claimWorktree: wo, claimBranch: "feat/o" });
+    const f1 = await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: wa, claimBranch: "feat/a" });
+    await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: wo, claimBranch: "feat/o" });
     const s = await session(repo.id, wa);
     await db.prisma.sessionEvent.create({
       data: { sessionId: s.id, kind: "tool_call", name: "harness_x", ok: false, at: new Date(NOW.getTime() - 60_000) },
@@ -183,9 +183,9 @@ describe("live", () => {
   it("without an open session: a blocked claim is left out, a paused one shows its note, a crashed one is orphaned", async () => {
     const repo = await newRepo();
     const wt = (n: string) => `/wt/${repo.id}/${n}`;
-    const blocked = await feat(repo.id, "blocked", { claimWorktree: wt("b"), claimBranch: "feat/b", blockedReason: "needs a key" });
-    const paused = await feat(repo.id, "active", { claimWorktree: wt("p"), claimBranch: "feat/p", pauseNote: "tests half written" });
-    const crashed = await feat(repo.id, "active", { claimWorktree: wt("c"), claimBranch: "feat/c" });
+    const blocked = await feat(repo.id, "blocked", { claimMachineId: "local", claimWorktree: wt("b"), claimBranch: "feat/b", blockedReason: "needs a key" });
+    const paused = await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: wt("p"), claimBranch: "feat/p", pauseNote: "tests half written" });
+    const crashed = await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: wt("c"), claimBranch: "feat/c" });
 
     const { agents } = await svc.live(repo.id, NOW);
     expect(agents.find((a) => a.claim?.key === blocked.key)).toBeUndefined();
@@ -232,7 +232,7 @@ describe("live repo filter", () => {
     const seed = async () => {
       const repo = await newRepo();
       const wt = `/wt/${repo.id}/a`;
-      const f = await feat(repo.id, "active", { claimWorktree: wt });
+      const f = await feat(repo.id, "active", { claimMachineId: "local", claimWorktree: wt });
       const s = await session(repo.id, wt);
       const r = await run(repo.id, "running", { cwd: `/wt/${repo.id}/z`, startedAt: NOW });
       return { repo, f, s, r };

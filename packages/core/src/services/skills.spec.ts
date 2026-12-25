@@ -49,7 +49,7 @@ function flakyMachine(skillsDir: string): Machine & { failWrites: number } {
 }
 
 function deps(): HarnessDeps {
-  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  return { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
 }
 
 async function codeOf(p: Promise<unknown>): Promise<string> {

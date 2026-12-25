@@ -24,6 +24,7 @@ function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior"
     dependsOn: [],
     requiredSkills: [],
     claimWorktree: null,
+    machineName: null,
     claimBranch: null,
     pauseNote: null,
     blockedReason: null,

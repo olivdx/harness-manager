@@ -123,6 +123,7 @@ export class RunService {
       const row = await prisma.verificationRun.create({
         data: {
           repoId: req.repo.id,
+          machineId: req.machine.id,
           sessionId: req.sessionId,
           featureId: req.featureId,
           kind: req.kind,
@@ -286,16 +287,17 @@ export class RunService {
 
   /** Never rejects. */
   private async execute(runId: string, req: StartRunRequest, signal: AbortSignal): Promise<void> {
-    const { prisma, databaseUrl, maxParallelRuns, now } = this.deps;
+    const { prisma, databaseUrl, now } = this.deps;
     let slot: Slot | undefined;
     let final: VerificationRun | null = null;
     try {
       try {
         slot = await acquireSlot(databaseUrl, {
+          machineId: req.machine.id,
           repoId: req.repo.id,
           worktreePath: req.worktreePath,
           exclusive: req.exclusive,
-          maxParallel: maxParallelRuns,
+          maxParallel: req.machine.maxParallelRuns,
           signal,
         });
         let status: RunStatus;

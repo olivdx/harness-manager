@@ -32,7 +32,7 @@ interface Env {
 async function setup(opts: { ready?: boolean; checks?: unknown[] } = {}): Promise<Env> {
   const git = await createGitRepo();
   fixtures.push(git);
-  const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+  const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() };
   const repos = new RepoService(d);
   const sessions = new SessionService(d);
   const runs = new RunService(d, { values: async () => [] });
@@ -206,7 +206,7 @@ describe("ChecksService.handoff", () => {
   it("honours debugPatterns set through updateConfig", async () => {
     const env = await setup();
     const w = await claimed(env);
-    const repos = new RepoService({ prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() });
+    const repos = new RepoService({ prisma: db.prisma, databaseUrl: db.url, pid: process.pid, now: () => new Date() });
     env.repo = await repos.updateConfig(env.repo, { debugPatterns: [{ pattern: "\\bbreakpoint\\(", extensions: ["py"] }] });
     await commitIn(env, w.dir, { "a.py": "breakpoint()\n", "b.ts": "// TODO: legit, tracked in the issue tracker\n" }, "add");
     const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));

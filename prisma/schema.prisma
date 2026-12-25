@@ -60,7 +60,6 @@ model Repo {
   projectKey      String     @unique // repo identity, see packages/core/src/git/project-key.ts
   rootCommit      String
   name            String
-  localPath       String // main checkout, display only
   remoteUrl       String?
   mainBranch      String? // null = auto-detect
   description     String?
@@ -82,12 +81,43 @@ model Repo {
   documents        Document[]
   sessions         Session[]
   verificationRuns VerificationRun[]
+  checkouts        RepoCheckout[]
 
   @@index([rootCommit])
 }
 
-// Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
-//   CREATE UNIQUE INDEX "Feature_claim_wip_key" ON "Feature"("claimWorktree") WHERE "state" IN ('active', 'blocked');
+/// A computer the harness works on. Sessions, claims, runs and local paths belong to one; the machine
+/// this process runs on has the id "local" (LOCAL_MACHINE_ID). A worktree is the pair (machine, path).
+model Machine {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  keyHash     String?   @unique
+  createdAt   DateTime  @default(now())
+  keyIssuedAt DateTime?
+  lastSeenAt  DateTime?
+  revokedAt   DateTime?
+
+  checkouts RepoCheckout[]
+  claims    Feature[]
+  sessions  Session[]
+  runs      VerificationRun[]
+}
+
+/// Where a repo's main checkout is on each machine.
+model RepoCheckout {
+  repoId    String
+  machineId String
+  localPath String
+
+  repo    Repo    @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Restrict)
+
+  @@id([repoId, machineId])
+  @@index([machineId, localPath])
+}
+
+// Hand-written partial unique index (see prisma/migrations/*_machines/migration.sql), keep it on future `migrate dev`:
+//   CREATE UNIQUE INDEX "Feature_claim_wip_key" ON "Feature"("claimMachineId", "claimWorktree") WHERE "state" IN ('active', 'blocked');
 // Do not enable the `partialIndexes` preview feature without declaring this index in the schema, or the next `migrate dev` drops it.
 model Feature {
   id                   String       @id @default(cuid())
@@ -103,7 +133,8 @@ model Feature {
   state                FeatureState @default(not_started)
   blockedReason        String?
   // claim
-  claimWorktree        String? // worktree path holding the claim
+  claimMachineId       String? // machine holding the claim; set and cleared with claimWorktree
+  claimWorktree        String? // worktree path holding the claim, on that machine
   claimBranch          String?
   claimedAt            DateTime?
   pauseNote            String?
@@ -116,9 +147,10 @@ model Feature {
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 
-  repo      Repo              @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  passedRun VerificationRun?  @relation("PassedRun", fields: [passedRunId], references: [id], onDelete: SetNull)
-  runs      VerificationRun[] @relation("FeatureRuns")
+  repo         Repo              @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  claimMachine Machine?          @relation(fields: [claimMachineId], references: [id], onDelete: Restrict)
+  passedRun    VerificationRun?  @relation("PassedRun", fields: [passedRunId], references: [id], onDelete: SetNull)
+  runs         VerificationRun[] @relation("FeatureRuns")
 
   @@unique([repoId, key])
   @@index([repoId, state])
@@ -180,12 +212,13 @@ model Document {
   @@unique([repoId, slug])
 }
 
-// Hand-written partial unique index (see prisma/migrations/*_init/migration.sql), keep it on future `migrate dev`:
-//   CREATE UNIQUE INDEX "Session_open_worktree_key" ON "Session"("worktreePath") WHERE "status" = 'open';
+// Hand-written partial unique index (see prisma/migrations/*_machines/migration.sql), keep it on future `migrate dev`:
+//   CREATE UNIQUE INDEX "Session_open_worktree_key" ON "Session"("machineId", "worktreePath") WHERE "status" = 'open';
 // Do not enable the `partialIndexes` preview feature without declaring this index in the schema, or the next `migrate dev` drops it.
 model Session {
   id            String        @id @default(cuid())
   repoId        String
+  machineId     String
   worktreePath  String
   status        SessionStatus @default(open)
   branch        String
@@ -200,8 +233,9 @@ model Session {
   handoffReport Json?
   forceReason   String?
 
-  repo   Repo           @relation(fields: [repoId], references: [id], onDelete: Cascade)
-  events SessionEvent[]
+  repo    Repo           @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  machine Machine        @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  events  SessionEvent[]
 
   @@index([repoId, status])
 }
@@ -225,6 +259,7 @@ model SessionEvent {
 model VerificationRun {
   id         String    @id @default(cuid())
   repoId     String
+  machineId  String
   sessionId  String?
   featureId  String?
   kind       RunKind
@@ -249,6 +284,7 @@ model VerificationRun {
   finishedAt DateTime?
 
   repo      Repo     @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Restrict)
   feature   Feature? @relation("FeatureRuns", fields: [featureId], references: [id], onDelete: SetNull)
   passedFor Feature? @relation("PassedRun")
 }

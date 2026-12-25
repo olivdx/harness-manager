@@ -9,9 +9,10 @@ afterAll(async () => {
   await db.dispose();
 });
 
-const repoData = (rootCommit: string) => ({ projectKey: rootCommit, rootCommit, name: `repo-${rootCommit}`, localPath: `d:/r/${rootCommit}` });
+const repoData = (rootCommit: string) => ({ projectKey: rootCommit, rootCommit, name: `repo-${rootCommit}` });
 const sessionData = (repoId: string, worktreePath: string) => ({
   repoId,
+  machineId: "local",
   worktreePath,
   branch: "main",
   startCommit: "abc123",
@@ -50,7 +51,7 @@ describe("schema", () => {
     const repo = await db.prisma.repo.create({ data: repoData("bbb") });
     await db.prisma.session.create({ data: sessionData(repo.id, "d:/w/a") });
     // P2002 meta (observed): { modelName: "Session", driverAdapterError.cause: { kind: "UniqueConstraintViolation",
-    // originalCode: "23505", constraint: { fields: ["\"worktreePath\""] } } } -- fields are quoted column names.
+    // originalCode: "23505", constraint: { fields: ["\"machineId\"", "\"worktreePath\""] } } } -- fields are quoted column names.
     await expect(db.prisma.session.create({ data: sessionData(repo.id, "d:/w/a") })).rejects.toMatchObject({
       code: "P2002",
     });
@@ -61,11 +62,11 @@ describe("schema", () => {
     const repo = await db.prisma.repo.create({ data: repoData("ccc") });
     const wt = "d:/w/a";
     // P2002 meta (observed): { modelName: "Feature", driverAdapterError.cause: { kind: "UniqueConstraintViolation",
-    // originalCode: "23505", constraint: { fields: ["\"claimWorktree\""] } } } -- note: no meta.target.
-    await db.prisma.feature.create({ data: { ...featureData(repo.id, "F01"), state: "active", claimWorktree: wt } });
+    // originalCode: "23505", constraint: { fields: ["\"claimMachineId\"", "\"claimWorktree\""] } } } -- note: no meta.target.
+    await db.prisma.feature.create({ data: { ...featureData(repo.id, "F01"), state: "active", claimMachineId: "local", claimWorktree: wt } });
     await expect(
-      db.prisma.feature.create({ data: { ...featureData(repo.id, "F02"), state: "blocked", claimWorktree: wt } }),
+      db.prisma.feature.create({ data: { ...featureData(repo.id, "F02"), state: "blocked", claimMachineId: "local", claimWorktree: wt } }),
     ).rejects.toMatchObject({ code: "P2002" });
-    await db.prisma.feature.create({ data: { ...featureData(repo.id, "F03"), state: "passing", claimWorktree: wt } });
+    await db.prisma.feature.create({ data: { ...featureData(repo.id, "F03"), state: "passing", claimMachineId: "local", claimWorktree: wt } });
   });
 });
