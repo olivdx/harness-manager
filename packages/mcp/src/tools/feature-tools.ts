@@ -42,7 +42,7 @@ export const featureTools: ToolDef[] = [
       ready: z.boolean().optional(),
     },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
       const features = await ctx.harness.features.list(repo.id, { state: args.state, ready: args.ready });
       // Descriptions are whole plan sections: listing them all would flood the agent's context.
@@ -57,7 +57,7 @@ export const featureTools: ToolDef[] = [
     refine: FeatureInputSchema,
     async handler(args, ctx) {
       const { repoRoot: r, ...input } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.features.upsert(repo, session, input), sessionId: session.id };
@@ -69,7 +69,7 @@ export const featureTools: ToolDef[] = [
       "Claim a feature for this worktree (not_started -> active); without key, claims the next ready one. Requires an open session, a ready repo and a feature branch (not the main branch).",
     input: { repoRoot, key: FeatureKeySchema.optional().describe("Feature key; omit to take the next ready feature.") },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       const feature = await ctx.harness.features.claim(repo, info, session, args.key);
@@ -83,7 +83,7 @@ export const featureTools: ToolDef[] = [
       "Give up a task you hold (active -> not_started or blocked) with a reason. Requires an open session and that this worktree holds the claim.",
     input: { repoRoot, key, to: z.enum(["not_started", "blocked"]), reason },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return {
@@ -98,7 +98,7 @@ export const featureTools: ToolDef[] = [
       "Reopen a passing or merged feature that turned out broken, with a reason. Requires an open session.",
     input: { repoRoot, key, reason },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.features.reopen(repo, session, args.key, args.reason), sessionId: session.id };
@@ -110,7 +110,7 @@ export const featureTools: ToolDef[] = [
       "Record that the user merged a passing feature (passing -> merged). Only after the user confirms the merge. Requires an open session.",
     input: { repoRoot, key },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.features.markMerged(repo, session, args.key), sessionId: session.id };
@@ -122,7 +122,7 @@ export const featureTools: ToolDef[] = [
       "Run the feature's verification on the server and, when it passes on a clean committed tree, mark it passing. Requires an open session, the feature active and held by this worktree, on its claim branch, with its requiredSkills loaded in this session; commit first. Waits up to waitSec; if still running, poll harness_get_run with run.id.",
     input: { repoRoot, key, waitSec },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       const { run, feature, warnings } = await ctx.harness.features.verify(repo, info, session, args.key, args.waitSec);
@@ -139,7 +139,7 @@ export const featureTools: ToolDef[] = [
       "Run every configured check command (tests, lint, build) in this worktree on the server, one at a time, and wait up to waitSec in total. Requires an open session and at least one check command (set with harness_update_config). Unfinished runs can be polled with harness_get_run.",
     input: { repoRoot, waitSec },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       const checks = Array.isArray(repo.checkCommands) ? (repo.checkCommands as unknown as CheckCommand[]) : [];
@@ -157,6 +157,7 @@ export const featureTools: ToolDef[] = [
           await ctx.harness.runs.start({
             repo,
             sessionId: session.id,
+            machine: info.machine,
             worktreePath: info.worktreePath,
             kind: "check",
             command: check.command,
@@ -183,7 +184,7 @@ export const featureTools: ToolDef[] = [
       "Fetch a verification or check run by runId (from harness_verify_feature or harness_run_checks). Needs a registered repo; no session required. Returns { run, feature } where feature is { key, state } of the feature the run verified, or null for check runs.",
     input: { repoRoot, runId: z.string().min(1) },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
       const run = await ctx.harness.runs.get(args.runId);
       const row = await ctx.harness.prisma.verificationRun.findUnique({

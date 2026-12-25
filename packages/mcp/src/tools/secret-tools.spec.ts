@@ -26,6 +26,7 @@ beforeAll(async () => {
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: path.join(dir, "secret.key") });
   ctx = {
     harness,
+    machine: harness.localMachine,
     resolveRepoRoot: async (a) => {
       if (a === undefined) throw new Error("no root");
       return a;

@@ -1,12 +1,10 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { HarnessError } from "../errors.js";
 import type { Prisma, Skill, SkillSource } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Machine } from "../machine/types.js";
 import { searchSkills, type SkillListing } from "../skills/catalog.js";
 import type { SkillFetcher } from "../skills/fetcher.js";
-import type { SkillMirror } from "../skills/mirror.js";
-import { readSkillFiles, scanSkills } from "../skills/scan.js";
+import { isFolder, readSkillFiles, scanSkills } from "../skills/scan.js";
 import {
   DEFAULT_SKILL_LIMITS,
   SOURCE_NAME_RE,
@@ -79,6 +77,11 @@ interface FetchedCatalog {
   warnings: CatalogWarning[];
 }
 
+/** The key of `skillTrees`; also the skill's key in the database. */
+const treeKey = (source: string, skill: string) => `${source}:${skill}`;
+const toMachine = (files: Array<{ path: string; content: Uint8Array }>) =>
+  files.map((f) => ({ path: f.path, contentBase64: Buffer.from(f.content).toString("base64") }));
+
 const joinPosix = (...parts: string[]) => parts.filter((p) => p.length > 0).join("/");
 
 function sourceUrl(s: Pick<SkillSourceSpec, "owner" | "repo" | "ref" | "path">): string {
@@ -117,7 +120,8 @@ export class SkillService {
   constructor(
     private readonly deps: HarnessDeps,
     private readonly fetcher: SkillFetcher,
-    private readonly mirror: SkillMirror,
+    /** Where installed skills are mirrored on disk. */
+    private readonly machine: Machine,
     private readonly limits: SkillLimits = DEFAULT_SKILL_LIMITS,
   ) {}
 
@@ -138,11 +142,9 @@ export class SkillService {
     try {
       let sourcePath = spec.path;
       if (sourcePath === null) {
-        const st = await fs.stat(path.join(co.root, "skills")).catch(() => null);
-        sourcePath = st?.isDirectory() ? "skills" : "";
+        sourcePath = (await isFolder(co.root, "skills")) ? "skills" : "";
       }
-      const st = await fs.stat(path.join(co.root, ...sourcePath.split("/").filter(Boolean))).catch(() => null);
-      if (!st?.isDirectory()) {
+      if (!(await isFolder(co.root, sourcePath))) {
         throw new HarnessError({
           code: "VALIDATION",
           error: `Folder "${sourcePath}" not found in ${spec.owner}/${spec.repo} at ${spec.ref}`,
@@ -410,7 +412,7 @@ export class SkillService {
     for (const { entry, files } of prepared) {
       // The database is the source of truth: a folder that cannot be written now (e.g. locked on Windows)
       // keeps its old tree record, so get() and syncMirror() rewrite it later.
-      await this.mirror.write(s.name, entry.name, files, entry.treeSha).catch(() => undefined);
+      await this.machine.ops.writeSkill(s.name, entry.name, toMachine(files), entry.treeSha).catch(() => undefined);
     }
 
     const fresh = await this.requireSource(s.id);
@@ -470,7 +472,7 @@ export class SkillService {
     await this.serial(k.sourceId, async () => {
       const s = await this.requireSource(k.sourceId);
       await this.deps.prisma.skill.delete({ where: { id: k.id } });
-      await this.mirror.remove(s.name, k.name);
+      await this.machine.ops.removeSkill(s.name, k.name);
     });
   }
 
@@ -501,7 +503,8 @@ export class SkillService {
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     // Agents run the skill's scripts from baseDir: bring a missing or drifted folder back in line first.
     await this.repairMirror(k, s.name).catch(() => undefined);
-    return { ...this.summary(k, s), sourceUrl: s.url, body: k.body, baseDir: this.mirror.dirFor(s.name, k.name), files };
+    const baseDir = await this.machine.ops.skillPath(s.name, k.name);
+    return { ...this.summary(k, s), sourceUrl: s.url, body: k.body, baseDir, files };
   }
 
   async file(key: string, filePath: string): Promise<SkillFileView> {
@@ -515,7 +518,7 @@ export class SkillService {
       size: row.size,
       isText: row.isText,
       text: row.isText ? content.toString("utf8") : null,
-      absPath: path.join(this.mirror.dirFor(s.name, k.name), ...row.path.split("/")),
+      absPath: await this.machine.ops.skillPath(s.name, k.name, row.path),
     };
   }
 
@@ -523,18 +526,14 @@ export class SkillService {
    * Rewrites the skill's mirror folder from the database when its recorded tree differs (missing or drifted).
    * Runs in the source's write queue so it never interleaves with an install, update or uninstall.
    */
-  private async repairMirror(k: Skill, sourceName: string): Promise<boolean> {
-    if ((await this.mirror.treeOf(sourceName, k.name)) === k.treeSha) return false;
+  private async repairMirror(k: Skill, sourceName: string, trees?: Record<string, string>): Promise<boolean> {
+    const { ops } = this.machine;
+    if ((trees ?? (await ops.skillTrees()))[treeKey(sourceName, k.name)] === k.treeSha) return false;
     return this.serial(k.sourceId, async () => {
       const cur = await this.deps.prisma.skill.findUnique({ where: { id: k.id } });
-      if (!cur || (await this.mirror.treeOf(sourceName, cur.name)) === cur.treeSha) return false;
+      if (!cur || (await ops.skillTrees())[treeKey(sourceName, cur.name)] === cur.treeSha) return false;
       const files = await this.deps.prisma.skillFile.findMany({ where: { skillId: cur.id } });
-      await this.mirror.write(
-        sourceName,
-        cur.name,
-        files.map((f) => ({ path: f.path, content: Buffer.from(f.content) })),
-        cur.treeSha,
-      );
+      await ops.writeSkill(sourceName, cur.name, toMachine(files), cur.treeSha);
       return true;
     });
   }
@@ -542,8 +541,9 @@ export class SkillService {
   /** Rewrites the mirror folder of every installed skill whose folder is missing or out of date. */
   async syncMirror(): Promise<{ written: number }> {
     const rows = await this.deps.prisma.skill.findMany({ include: { source: true } });
+    const trees = await this.machine.ops.skillTrees();
     let written = 0;
-    for (const k of rows) if (await this.repairMirror(k, k.source.name)) written++;
+    for (const k of rows) if (await this.repairMirror(k, k.source.name, trees)) written++;
     return { written };
   }
 }

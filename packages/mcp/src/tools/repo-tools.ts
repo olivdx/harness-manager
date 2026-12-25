@@ -10,7 +10,7 @@ export const repoTools: ToolDef[] = [
     input: { repoRoot, ...RepoConfigInputSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...config } = args;
-      const repo = await ctx.harness.repos.init(await ctx.resolveRepoRoot(r), config);
+      const repo = await ctx.harness.repos.init(ctx.machine, await ctx.resolveRepoRoot(r), config);
       return { data: repo };
     },
   },
@@ -20,7 +20,7 @@ export const repoTools: ToolDef[] = [
       "Re-attach a registered repo to this checkout after its remote changed to another project, or, without a remote, after its folder moved or its git history was rewritten. Only after the user confirms; harness_get_context suggests it when needed.",
     input: { repoRoot },
     async handler(args, ctx) {
-      return { data: await ctx.harness.repos.relink(await ctx.resolveRepoRoot(args.repoRoot)) };
+      return { data: await ctx.harness.repos.relink(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot)) };
     },
   },
   {
@@ -30,7 +30,7 @@ export const repoTools: ToolDef[] = [
     input: { repoRoot, ...RepoConfigPatchSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...patch } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.repos.updateConfig(repo, patch), sessionId: session.id };
@@ -42,7 +42,7 @@ export const repoTools: ToolDef[] = [
       "Call first in every session when working in a git repo. Pass your worktree's absolute path as repoRoot. Opens the session and returns the rules, repo config and where the last session stopped.",
     input: { repoRoot },
     async handler(args, ctx) {
-      const result = await ctx.harness.context.getContext(await ctx.resolveRepoRoot(args.repoRoot));
+      const result = await ctx.harness.context.getContext(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       if (result.managed) {
         ctx.session?.(result.session.id);
         return { data: result, sessionId: result.session.id };
@@ -56,7 +56,7 @@ export const repoTools: ToolDef[] = [
       "Run the readiness checks (clean AGENTS-free tree, setup, check commands, at least 3 features) and mark the repo ready when they pass. Requires an open session: call harness_get_context first.",
     input: { repoRoot },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.checks.readiness(repo, info, session), sessionId: session.id };
@@ -70,7 +70,7 @@ export const repoTools: ToolDef[] = [
     refine: HandoffInputSchema,
     async handler(args, ctx) {
       const { repoRoot: r, ...input } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.checks.handoff(repo, info, session, input), sessionId: session.id };

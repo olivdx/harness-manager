@@ -1,9 +1,8 @@
-import { existsSync } from "node:fs";
 import { HarnessError } from "../errors.js";
 import type { Feature, FeatureState, Prisma, Repo, RunStatus, Session, VerificationRun } from "../generated/prisma/client.js";
 import { assertEditable, assertMeaningfulVerification, assertNoDependencyCycle } from "../domain/rules.js";
-import { currentBranch, detectMainBranch, diffStat, headOf, isAncestor, mergeBase, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Checkout, Machine, MachineOps } from "../machine/types.js";
 import type { FeatureInput } from "../schemas/index.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { recordEvent } from "./events.js";
@@ -196,7 +195,7 @@ export class FeatureService {
     );
   }
 
-  async claim(repo: Repo, info: WorktreeInfo, session: Session, key?: string): Promise<Feature> {
+  async claim(repo: Repo, info: Checkout, session: Session, key?: string): Promise<Feature> {
     const { prisma, now } = this.deps;
     const fresh = await prisma.repo.findUnique({ where: { id: repo.id } });
     if (fresh?.status !== "ready") {
@@ -303,7 +302,7 @@ export class FeatureService {
    * A passing task whose work this branch carries: claimed on this branch, or its passed commit is in
    * HEAD without being in main yet (the branch was created from the unmerged task's tip).
    */
-  private async unmergedOnBranch(repoId: string, info: WorktreeInfo, branch: string, main: string): Promise<Feature | null> {
+  private async unmergedOnBranch(repoId: string, info: Checkout, branch: string, main: string): Promise<Feature | null> {
     const passing = await this.deps.prisma.feature.findMany({
       where: { repoId, state: "passing" },
       include: { passedRun: { select: { commitSha: true } } },
@@ -311,16 +310,17 @@ export class FeatureService {
     });
     const sameBranch = passing.find((f) => f.claimBranch === branch);
     if (sameBranch) return sameBranch;
+    const { ops } = info.machine;
     for (const f of passing) {
       const sha = f.passedRun?.commitSha;
       if (!sha) continue;
-      if ((await isAncestor(info.worktreePath, sha, "HEAD")) && !(await isAncestor(info.worktreePath, sha, main))) return f;
+      if ((await ops.isAncestor(info.worktreePath, sha, "HEAD")) && !(await ops.isAncestor(info.worktreePath, sha, main))) return f;
     }
     return null;
   }
 
   /** Conditional claim; resolves to the claimed feature, or null when someone else won it. */
-  private async tryClaim(f: Feature, info: WorktreeInfo, branch: string, at: Date): Promise<Feature | null> {
+  private async tryClaim(f: Feature, info: Checkout, branch: string, at: Date): Promise<Feature | null> {
     const { prisma } = this.deps;
     try {
       const { count } = await prisma.feature.updateMany({
@@ -348,14 +348,14 @@ export class FeatureService {
     return prisma.feature.findUniqueOrThrow({ where: { id: f.id } });
   }
 
-  private async finishClaim(session: Session, f: Feature, info: WorktreeInfo, branch: string): Promise<Feature> {
+  private async finishClaim(session: Session, f: Feature, info: Checkout, branch: string): Promise<Feature> {
     await this.transition(session, f.key, "not_started", "active", { worktree: info.worktreePath, branch });
     return f;
   }
 
   async release(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
     session: Session,
     key: string,
     to: "not_started" | "blocked",
@@ -460,7 +460,7 @@ export class FeatureService {
 
   async verify(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
     session: Session,
     key: string,
     waitSec = 120,
@@ -487,12 +487,13 @@ export class FeatureService {
       kind: "feature",
       repo,
       sessionId: session.id,
+      machine: info.machine,
       worktreePath: info.worktreePath,
       command: f.verification,
       timeoutSec: RunService.timeoutFor(f),
       exclusive: f.exclusive,
       featureId: f.id,
-      onFinished: (run) => this.applyVerifyResult(f.id, run),
+      onFinished: (run) => this.applyVerifyResult(f.id, run, info.machine),
     });
     const run = await this.runs.wait(runId, waitSec);
     if (run.headMoved) warnings.push(NOT_COUNTED);
@@ -503,7 +504,7 @@ export class FeatureService {
    * Refuses until every required skill was loaded in this session: a new session may be another agent.
    * Returns a warning for each one that is no longer installed, since nobody could load it.
    */
-  private async requireSkillsLoaded(f: Feature, info: WorktreeInfo, session: Session): Promise<string[]> {
+  private async requireSkillsLoaded(f: Feature, info: Checkout, session: Session): Promise<string[]> {
     const { missing, uninstalled } = await checkLoaded(this.deps.prisma, session.id, skillKeys(f.requiredSkills));
     if (missing.length > 0) {
       throw new HarnessError({
@@ -519,7 +520,7 @@ export class FeatureService {
   }
 
   /** The refusal for a verify outside an active/passing claim of this worktree, naming the task's real state. */
-  private async cannotVerify(repo: Repo, info: WorktreeInfo, f: Feature): Promise<HarnessError> {
+  private async cannotVerify(repo: Repo, info: Checkout, f: Feature): Promise<HarnessError> {
     const holder = f.claimWorktree;
     const why = "Only the worktree that holds a task can verify it, so the result is for the code you are actually working on.";
     if (holder !== null && holder !== info.worktreePath) {
@@ -562,8 +563,9 @@ export class FeatureService {
    * A result only counts when it belongs to the current claim: same command, branch and worktree, and
    * queued after the claim (active) or after the pass it would supersede (passing). It never counts,
    * pass or fail, when the branch or commit changed meanwhile: nobody knows which code it judged.
+   * `machine` ran it.
    */
-  async applyVerifyResult(featureId: string, run: VerificationRun): Promise<void> {
+  async applyVerifyResult(featureId: string, run: VerificationRun, machine: Machine): Promise<void> {
     if (run.headMoved) return;
     const { prisma } = this.deps;
     const f = await prisma.feature.findUnique({ where: { id: featureId }, include: { passedRun: { select: { queuedAt: true } } } });
@@ -573,7 +575,7 @@ export class FeatureService {
 
     if (f.state === "active" && clean) {
       if (f.claimedAt === null || run.queuedAt < f.claimedAt) return;
-      await this.recordPass(f, run);
+      await this.recordPass(f, run, machine.ops);
       const { count } = await prisma.feature.updateMany({
         where: { id: f.id, state: "active", claimWorktree: run.cwd, claimedAt: f.claimedAt },
         data: { state: "passing", passedRunId: run.id, stale: false, regressed: false },
@@ -591,20 +593,21 @@ export class FeatureService {
         await prisma.feature.updateMany({ where, data: { regressed: true } });
       } else if (clean) {
         // A clean re-pass supersedes the earlier one: it is the commit the pass now refers to.
-        await this.recordPass(f, run);
+        await this.recordPass(f, run, machine.ops);
         await prisma.feature.updateMany({ where, data: { passedRunId: run.id, stale: false, regressed: false } });
       }
     }
   }
 
   /** Stores the merge-base and diff stat against main on the run row; git failures leave them empty. */
-  private async recordPass(f: Feature, run: VerificationRun): Promise<void> {
+  private async recordPass(f: Feature, run: VerificationRun, ops: MachineOps): Promise<void> {
     const { prisma } = this.deps;
     try {
       const repo = await prisma.repo.findUniqueOrThrow({ where: { id: f.repoId } });
-      const main = await detectMainBranch(run.cwd, repo.mainBranch);
-      const base = await mergeBase(run.cwd, main, run.commitSha);
-      const stat = await diffStat(run.cwd, base, run.commitSha);
+      const main = await ops.detectMainBranch(run.cwd, repo.mainBranch);
+      const base = await ops.mergeBase(run.cwd, main, run.commitSha);
+      if (base === null) return;
+      const stat = await ops.diffStat(run.cwd, base, run.commitSha);
       await prisma.verificationRun.update({ where: { id: run.id }, data: { mergeBase: base, diffStat: stat } });
     } catch {
       // Best effort: the promotion itself must not depend on the diff summary.
@@ -616,8 +619,9 @@ export class FeatureService {
    * take time, so every write is guarded by the snapshot it was decided on (claim or pass identity):
    * a claim or pass that changed meanwhile is left alone.
    */
-  async refreshGitState(repo: Repo, info: WorktreeInfo, sessionId?: string): Promise<void> {
+  async refreshGitState(repo: Repo, info: Checkout, sessionId?: string): Promise<void> {
     const { prisma, now } = this.deps;
+    const { ops } = info.machine;
     const main = await this.repos.mainBranch(repo, info);
     const features = await prisma.feature.findMany({
       where: { repoId: repo.id, state: { in: ["active", "blocked", "passing"] } },
@@ -630,7 +634,7 @@ export class FeatureService {
       try {
         const wt = f.claimWorktree;
         if (f.state === "active" || f.state === "blocked") {
-          if (wt !== null && !existsSync(wt)) {
+          if (wt !== null && !(await ops.worktreeExists(wt))) {
             const sameClaim = { id: f.id, state: f.state, claimWorktree: wt, claimedAt: f.claimedAt };
             if (f.state === "blocked") {
               // The blocker is the user's signal: keep it blocked (reason and note too), only drop the dead claim.
@@ -661,7 +665,7 @@ export class FeatureService {
         const samePass = { id: f.id, state: "passing" as const, passedRunId: f.passedRunId };
         // A pass whose commit was already on main at pass time changed nothing: the user decides (I10).
         const zeroChange = f.passedRun?.mergeBase != null && f.passedRun.mergeBase === sha;
-        if (!zeroChange && (await isAncestor(info.worktreePath, sha, main))) {
+        if (!zeroChange && (await ops.isAncestor(info.worktreePath, sha, main))) {
           const { count } = await prisma.feature.updateMany({
             where: samePass,
             data: { state: "merged", mergedAt: now(), ...CLEAR_CLAIM, stale: false, regressed: false },
@@ -669,8 +673,8 @@ export class FeatureService {
           if (count > 0) await note(f.key, "passing", "merged");
           continue;
         }
-        if (wt === null || !existsSync(wt) || (await currentBranch(wt)) !== f.claimBranch) continue;
-        const stale = (await headOf(wt)) !== sha;
+        if (wt === null || !(await ops.worktreeExists(wt)) || (await ops.currentBranch(wt)) !== f.claimBranch) continue;
+        const stale = (await ops.headOf(wt)) !== sha;
         if (stale !== f.stale) {
           await prisma.feature.updateMany({ where: samePass, data: { stale } });
         }
@@ -681,7 +685,7 @@ export class FeatureService {
   }
 }
 
-function wipLimit(held: Feature, info: WorktreeInfo, main: string): HarnessError {
+function wipLimit(held: Feature, info: Checkout, main: string): HarnessError {
   return new HarnessError({
     code: "WIP_LIMIT",
     error: `This worktree already holds ${held.key} (${held.state}).`,

@@ -41,11 +41,12 @@ export { HARNESS_TOOL_NAMES, type HarnessToolName } from "./domain/tool-names.js
 export { DEFAULT_AGENTS } from "./domain/default-agents.js";
 export { DEFAULT_DEBUG_PATTERNS, DEFAULT_TRACE_FILE_GLOBS, DEFAULT_TRACE_COMMIT_PATTERNS } from "./domain/scan.js";
 export { normalizePath, inspectWorktree, type WorktreeInfo } from "./git/inspect.js";
+export { LOCAL_MACHINE_ID, localMachine, localOps, type Checkout, type ExecRequest, type Machine, type MachineOps } from "./machine/index.js";
 export { isAllowedHost, isAllowedOrigin } from "./net/hosts.js";
 export * from "./skills/types.js";
 export { SKILL_LIST_BUDGET, budgetSkills, searchSkills, type SkillListing, type SkillSourceListing } from "./skills/catalog.js";
 export { githubRemote, parseGithubUrl, splitRef, type ParsedGithubUrl } from "./skills/url.js";
-export { GitSkillFetcher, type Checkout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
+export { GitSkillFetcher, type Checkout as SkillCheckout, type GitSkillFetcherOptions, type SkillFetcher } from "./skills/fetcher.js";
 export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";
 export { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
 export { SecretCipher, defaultSecretKeyFile, type Sealed } from "./secrets/cipher.js";

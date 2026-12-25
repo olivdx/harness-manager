@@ -26,10 +26,10 @@ async function setup(n = 3) {
   const git = await createGitRepo();
   fixtures.push(git);
   const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  let repo = await h.repos.init(git.dir, { name: "r" } as never);
+  let repo = await h.repos.init(h.localMachine, git.dir, { name: "r" } as never);
   repo = await db.prisma.repo.update({ where: { id: repo.id }, data: { status: "ready" } });
   const { info, session } = await (async () => {
-    const r = await h.repos.require(git.dir);
+    const r = await h.repos.require(h.localMachine, git.dir);
     return { info: r.info, session: (await h.sessions.openOrReuse(repo, r.info)).session };
   })();
   for (let i = 1; i <= n; i++) {
@@ -45,7 +45,7 @@ describe("ContextService.getContext", () => {
     const git = await createGitRepo();
     fixtures.push(git);
     const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-    const ctx = await h.context.getContext(git.dir);
+    const ctx = await h.context.getContext(h.localMachine, git.dir);
     expect(ctx).toEqual({ managed: false, relinkSuggested: false, rules: UNMANAGED_RULES, skills: [], skillSources: [], secrets: [] });
     // Spec §12.3: the no-trace rules reach agents in every repo, registered or not.
     if (ctx.managed) throw new Error("unexpected");
@@ -65,9 +65,9 @@ describe("ContextService.getContext", () => {
       await h.secrets.create({ name: "JIRA_TOKEN", description: "Jira", value: "made-up-token-123" });
 
       const secrets = [{ name: "JIRA_TOKEN", description: "Jira" }];
-      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets });
-      await h.repos.init(git.dir, { name: "r" } as never);
-      const ctx = await h.context.getContext(git.dir);
+      expect(await h.context.getContext(h.localMachine, git.dir)).toMatchObject({ managed: false, secrets });
+      await h.repos.init(h.localMachine, git.dir, { name: "r" } as never);
+      const ctx = await h.context.getContext(h.localMachine, git.dir);
       expect(ctx.managed).toBe(true);
       expect(ctx.secrets).toEqual(secrets);
     } finally {
@@ -84,13 +84,13 @@ describe("ContextService.getContext", () => {
       const good = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: path.join(dir, "secret.key") });
       await good.secrets.create({ name: "JIRA_TOKEN", value: "made-up-token-123" });
       const h = createHarness({ prisma: db.prisma, databaseUrl: db.url, secretKeyFile: dir });
-      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets: [] });
+      expect(await h.context.getContext(h.localMachine, git.dir)).toMatchObject({ managed: false, secrets: [] });
       h.secrets.list = async () => {
         throw new Error("query failed");
       };
-      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: false, secrets: [] });
-      await h.repos.init(git.dir, { name: "r" } as never);
-      expect(await h.context.getContext(git.dir)).toMatchObject({ managed: true, secrets: [] });
+      expect(await h.context.getContext(h.localMachine, git.dir)).toMatchObject({ managed: false, secrets: [] });
+      await h.repos.init(h.localMachine, git.dir, { name: "r" } as never);
+      expect(await h.context.getContext(h.localMachine, git.dir)).toMatchObject({ managed: true, secrets: [] });
     } finally {
       await db.prisma.secret.deleteMany();
       await rm(dir, { recursive: true, force: true });
@@ -100,7 +100,7 @@ describe("ContextService.getContext", () => {
   it("recovers a worktree whose MCP process died: abandons it, errors its run, reopens and warns", async () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");
-    const ra = await h.repos.require(wa);
+    const ra = await h.repos.require(h.localMachine, wa);
     // Left behind by a process that died. 999999 is never a live pid on Windows (pids are multiples of 4).
     const dead = createHarness({ prisma: db.prisma, databaseUrl: db.url, pid: 999999 });
     const ghost = (await dead.sessions.openOrReuse(repo, ra.info)).session;
@@ -113,7 +113,7 @@ describe("ContextService.getContext", () => {
       },
     });
 
-    const ctx = managed(await h.context.getContext(wa));
+    const ctx = managed(await h.context.getContext(h.localMachine, wa));
     expect((await db.prisma.session.findUniqueOrThrow({ where: { id: ghost.id } })).status).toBe("abandoned");
     const r = await db.prisma.verificationRun.findUniqueOrThrow({ where: { id: run.id } });
     expect(r.status).toBe("error");
@@ -131,13 +131,13 @@ describe("ContextService.getContext", () => {
     const git = await createGitRepo();
     fixtures.push(git);
     const h = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-    await h.repos.init(git.dir, { name: "r" } as never);
-    const first = managed(await h.context.getContext(git.dir));
+    await h.repos.init(h.localMachine, git.dir, { name: "r" } as never);
+    const first = managed(await h.context.getContext(h.localMachine, git.dir));
     expect(first.managed).toBe(true);
     expect(first.rules).toBe(OPERATING_RULES);
     expect(first.session.reused).toBe(false);
     expect(first.previousSession).toBeNull();
-    const second = managed(await h.context.getContext(git.dir));
+    const second = managed(await h.context.getContext(h.localMachine, git.dir));
     expect("rules" in second).toBe(false);
     expect(second.session.reused).toBe(true);
     expect(second.done).toBe(false); // no features
@@ -148,15 +148,15 @@ describe("ContextService.getContext", () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");
     const wb = await git.worktree("feat/b", "wb");
-    const ra = await h.repos.require(wa);
+    const ra = await h.repos.require(h.localMachine, wa);
     const sa = (await h.sessions.openOrReuse(repo, ra.info)).session;
     await h.features.claim(repo, ra.info, sa, "F01");
 
-    const a = managed(await h.context.getContext(wa));
+    const a = managed(await h.context.getContext(h.localMachine, wa));
     expect(a.claim?.key).toBe("F01");
     expect(a.activeElsewhere).toEqual([]);
 
-    const b = managed(await h.context.getContext(wb));
+    const b = managed(await h.context.getContext(h.localMachine, wb));
     expect(b.claim).toBeNull();
     expect(b.activeElsewhere.map((x) => x.key)).toEqual(["F01"]);
     expect(b.activeElsewhere[0]).toMatchObject({ worktreePath: ra.info.worktreePath, branch: "feat/a", state: "active" });
@@ -167,11 +167,11 @@ describe("ContextService.getContext", () => {
   it("computes done and lists passing features under readyToMerge", async () => {
     const { git, h, repo, info } = await setup();
     const wa = await git.worktree("feat/a", "wa");
-    const ra = await h.repos.require(wa);
+    const ra = await h.repos.require(h.localMachine, wa);
     const sa = (await h.sessions.openOrReuse(repo, ra.info)).session;
     await h.features.claim(repo, ra.info, sa, "F01");
 
-    expect(managed(await h.context.getContext(git.dir)).done).toBe(false);
+    expect(managed(await h.context.getContext(h.localMachine, git.dir)).done).toBe(false);
 
     await writeFile(path.join(wa, "work.txt"), "x");
     await git.git(["add", "-A"], wa);
@@ -183,7 +183,7 @@ describe("ContextService.getContext", () => {
     const f1 = await db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: repo.id, key: "F01" } } });
     await db.prisma.feature.update({ where: { id: f1.id }, data: { state: "passing", passedRunId: run.id } });
 
-    const ctx = managed(await h.context.getContext(git.dir));
+    const ctx = managed(await h.context.getContext(h.localMachine, git.dir));
     expect(ctx.readyToMerge).toEqual([{ key: "F01", branch: "feat/a", commitSha: sha, diffStat: { files: 1 } }]);
     expect(ctx.done).toBe(false);
 
@@ -195,13 +195,13 @@ describe("ContextService.getContext", () => {
       where: { id: f1.id },
       data: { claimWorktree: null, claimBranch: null },
     });
-    expect(managed(await h.context.getContext(info.worktreePath)).done).toBe(true);
+    expect(managed(await h.context.getContext(h.localMachine, info.worktreePath)).done).toBe(true);
   }, 120_000);
 
   it("does not auto-merge a pass with no changes vs main, warns about it, and lets other claims proceed", async () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");
-    const ra = await h.repos.require(wa);
+    const ra = await h.repos.require(h.localMachine, wa);
     const sa = (await h.sessions.openOrReuse(repo, ra.info)).session;
     await h.features.claim(repo, ra.info, sa, "F01");
     const res = await h.features.verify(repo, ra.info, sa, "F01", 60);
@@ -209,7 +209,7 @@ describe("ContextService.getContext", () => {
     const run = await db.prisma.verificationRun.findUniqueOrThrow({ where: { id: res.run.id } });
     expect(run.mergeBase).toBe(run.commitSha);
 
-    const ctx = managed(await h.context.getContext(git.dir));
+    const ctx = managed(await h.context.getContext(h.localMachine, git.dir));
     const f1 = await db.prisma.feature.findUniqueOrThrow({ where: { repoId_key: { repoId: repo.id, key: "F01" } } });
     expect(f1.state).toBe("passing");
     expect(ctx.readyToMerge.map((r) => r.key)).toEqual(["F01"]);
@@ -218,7 +218,7 @@ describe("ContextService.getContext", () => {
     );
 
     const wb = await git.worktree("feat/b", "wb");
-    const rb = await h.repos.require(wb);
+    const rb = await h.repos.require(h.localMachine, wb);
     const sb = (await h.sessions.openOrReuse(repo, rb.info)).session;
     expect((await h.features.claim(repo, rb.info, sb, "F02")).state).toBe("active");
   }, 120_000);
@@ -232,7 +232,7 @@ describe("ContextService.getContext", () => {
     await h.features.upsert(repo, session, {
       key: "F04", behavior: "b4", verification: VERIFY, state: "blocked", blockedReason: "waiting for a key",
     } as never);
-    const ctx = managed(await h.context.getContext(git.dir));
+    const ctx = managed(await h.context.getContext(h.localMachine, git.dir));
     expect(ctx.warnings.filter((w) => w.startsWith("F02"))).toEqual([]);
     expect(ctx.activeElsewhere).toEqual([]);
     expect(ctx.queue.blocked).toBe(1);
@@ -241,7 +241,7 @@ describe("ContextService.getContext", () => {
   it("warns about a previous unclean session", async () => {
     const { git, h, repo } = await setup();
     const wa = await git.worktree("feat/a", "wa");
-    const ra = await h.repos.require(wa);
+    const ra = await h.repos.require(h.localMachine, wa);
     const sa = (await h.sessions.openOrReuse(repo, ra.info)).session;
     await h.sessions.close(sa.id, {
       status: "unclean",
@@ -251,7 +251,7 @@ describe("ContextService.getContext", () => {
       handoffReport: { issues: [{ check: "clean_tree", error: "e", why: "w", fix: "f" }], runIds: [] },
       forceReason: "out of context",
     });
-    const ctx = managed(await h.context.getContext(wa));
+    const ctx = managed(await h.context.getContext(h.localMachine, wa));
     expect(ctx.session.reused).toBe(false);
     expect(ctx.warnings.some((w) => w.includes("unclean") && w.includes("clean_tree") && w.includes("previousSession"))).toBe(true);
     expect(ctx.previousSession).toEqual({
@@ -266,7 +266,7 @@ describe("ContextService.getContext", () => {
   it("harness.shutdown stops the runs this process is executing", async () => {
     const { git, h, repo } = await setup();
     const id = await h.runs.start({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check",
+      repo, sessionId: null, machine: h.localMachine, worktreePath: git.dir, kind: "check",
       command: `node -e "setTimeout(()=>{},60000)"`, timeoutSec: 120, exclusive: false,
     });
     await h.shutdown();
@@ -281,7 +281,8 @@ describe("ContextService.getContext", () => {
     const url = u.toString();
     const prisma = getPrisma(url);
     try {
-      const err = (await createHarness({ prisma, databaseUrl: url }).context.getContext(git.dir).catch((e: unknown) => e)) as HarnessError;
+      const h = createHarness({ prisma, databaseUrl: url });
+      const err = (await h.context.getContext(h.localMachine, git.dir).catch((e: unknown) => e)) as HarnessError;
       expect(err.code).toBe("DB_UNAVAILABLE");
       expect(err.fix).toContain("HARNESS_DATABASE_URL");
       expect(err.why).not.toContain("definitely-wrong");
@@ -297,7 +298,7 @@ describe("ContextService.getContext", () => {
     const prisma = getPrisma(url);
     try {
       const h: Harness = createHarness({ prisma, databaseUrl: url });
-      const err = (await h.context.getContext(git.dir).catch((e: unknown) => e)) as HarnessError;
+      const err = (await h.context.getContext(h.localMachine, git.dir).catch((e: unknown) => e)) as HarnessError;
       expect(err.code).toBe("DB_UNAVAILABLE");
       expect(err.fix).toContain("docker compose up -d harness-postgres");
       expect(err.why).toContain("***");

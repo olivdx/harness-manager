@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPrisma } from "../db/client.js";
 import { HarnessError } from "../errors.js";
 import type { HarnessDeps } from "../harness.js";
-import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import { createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { recordEvent } from "./events.js";
 import { RepoService } from "./repos.js";
 import { SessionService } from "./sessions.js";
@@ -48,12 +48,12 @@ describe("RepoService", () => {
   it("init twice -> ALREADY_REGISTERED; seeds agents and notes", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
+    const repo = await repos.init(testMachine, g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
     expect(repo.status).toBe("initializing");
     expect(await db.prisma.agent.count({ where: { repoId: repo.id } })).toBe(4);
     expect(await db.prisma.repoNotes.findUnique({ where: { repoId: repo.id } })).not.toBeNull();
     try {
-      await repos.init(g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
+      await repos.init(testMachine, g.dir, { name: "r1", hardConstraints: [], checkCommands: [] });
       expect.unreachable();
     } catch (e) {
       expect((e as HarnessError).code).toBe("ALREADY_REGISTERED");
@@ -64,60 +64,60 @@ describe("RepoService", () => {
   it("resolve from a linked worktree gives the same repo; unregistered gives null", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, { name: "r2", hardConstraints: [], checkCommands: [] });
+    const repo = await repos.init(testMachine, g.dir, { name: "r2", hardConstraints: [], checkCommands: [] });
     const wt = await g.worktree("feat");
-    const r = await repos.resolve(wt);
+    const r = await repos.resolve(testMachine, wt);
     expect(r.repo?.id).toBe(repo.id);
     expect(r.info.worktreePath).not.toBe(r.info.mainCheckoutPath);
 
     const other = await fixture();
-    const u = await repos.resolve(other.dir);
+    const u = await repos.resolve(testMachine, other.dir);
     expect(u.repo).toBeNull();
     expect(u.relinkCandidate).toBeNull();
-    expect(await codeOf(repos.require(other.dir))).toBe("REPO_NOT_REGISTERED");
+    expect(await codeOf(repos.require(testMachine, other.dir))).toBe("REPO_NOT_REGISTERED");
   });
 
   it("rewritten history -> relinkCandidate, relink updates rootCommit", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, { name: "r3", hardConstraints: [], checkCommands: [] });
+    const repo = await repos.init(testMachine, g.dir, { name: "r3", hardConstraints: [], checkCommands: [] });
     await g.git(["checkout", "--orphan", "new"]);
     await g.commit({ "b.txt": "b" }, "fresh root");
     await g.git(["branch", "-D", "main"]);
     await g.git(["branch", "-m", "new", "main"]);
 
-    const r = await repos.resolve(g.dir);
+    const r = await repos.resolve(testMachine, g.dir);
     expect(r.repo).toBeNull();
     expect(r.relinkCandidate?.id).toBe(repo.id);
-    const err = await repos.require(g.dir).catch((e: HarnessError) => e);
+    const err = await repos.require(testMachine, g.dir).catch((e: HarnessError) => e);
     expect((err as HarnessError).fix).toContain("harness_relink");
 
-    const relinked = await repos.relink(g.dir);
+    const relinked = await repos.relink(testMachine, g.dir);
     expect(relinked.id).toBe(repo.id);
     expect(relinked.rootCommit).toBe(r.info.rootCommit);
-    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
+    expect((await repos.resolve(testMachine, g.dir)).repo?.id).toBe(repo.id);
   });
 
   it("relink with no candidate -> REPO_NOT_REGISTERED", async () => {
     const g = await fixture();
-    expect(await codeOf(new RepoService(deps()).relink(g.dir))).toBe("REPO_NOT_REGISTERED");
+    expect(await codeOf(new RepoService(deps()).relink(testMachine, g.dir))).toBe("REPO_NOT_REGISTERED");
   });
 
   it("updateConfig changes only present keys", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, { name: "r5", hardConstraints: ["x"], checkCommands: [], setupCommand: "pnpm i" });
+    const repo = await repos.init(testMachine, g.dir, { name: "r5", hardConstraints: ["x"], checkCommands: [], setupCommand: "pnpm i" });
     const up = await repos.updateConfig(repo, { description: "d" });
     expect(up.description).toBe("d");
     expect(up.hardConstraints).toEqual(["x"]);
     expect(up.setupCommand).toBe("pnpm i");
-    expect(await repos.mainBranch(up, (await repos.resolve(g.dir)).info)).toBe("main");
+    expect(await repos.mainBranch(up, (await repos.resolve(testMachine, g.dir)).info)).toBe("main");
   });
 
   it("stores debugPatterns and traceGuard, and rejects invalid ones with VALIDATION", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, {
+    const repo = await repos.init(testMachine, g.dir, {
       name: "r6", hardConstraints: [], checkCommands: [], traceGuard: { files: ["**/AGENTS.md"] },
     });
     expect(repo.traceGuard).toEqual({ files: ["**/AGENTS.md"] });
@@ -133,7 +133,7 @@ describe("RepoService", () => {
     expect(await codeOf(repos.updateConfig(repo, { traceGuard: { files: [] } }))).toBe("VALIDATION");
     expect(await codeOf(repos.updateConfig(repo, { traceGuard: { commits: ["(x"] } }))).toBe("VALIDATION");
     const g2 = await fixture();
-    expect(await codeOf(repos.init(g2.dir, { name: "r7", hardConstraints: [], checkCommands: [], debugPatterns: [] }))).toBe(
+    expect(await codeOf(repos.init(testMachine, g2.dir, { name: "r7", hardConstraints: [], checkCommands: [], debugPatterns: [] }))).toBe(
       "VALIDATION",
     );
     const stored = await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } });
@@ -172,26 +172,26 @@ describe("repo identity", () => {
     const a = await hosted(https(pa));
     const b = await cloneOf(a, https(pb));
     const repos = new RepoService(deps());
-    const ra = await repos.init(a.dir, cfg("a"));
+    const ra = await repos.init(testMachine, a.dir, cfg("a"));
 
-    const before = await repos.resolve(b);
+    const before = await repos.resolve(testMachine, b);
     expect(before.repo).toBeNull();
     expect(before.relinkCandidate).toBeNull();
 
-    const rb = await repos.init(b, cfg("b"));
+    const rb = await repos.init(testMachine, b, cfg("b"));
     expect(rb.id).not.toBe(ra.id);
     expect(rb.rootCommit).toBe(ra.rootCommit);
     expect([ra.projectKey, rb.projectKey]).toEqual([key(pa), key(pb)]);
-    expect((await repos.resolve(a.dir)).repo?.id).toBe(ra.id);
-    expect((await repos.resolve(b)).repo?.id).toBe(rb.id);
+    expect((await repos.resolve(testMachine, a.dir)).repo?.id).toBe(ra.id);
+    expect((await repos.resolve(testMachine, b)).repo?.id).toBe(rb.id);
   });
 
   it("opening a sibling leaves the other repo unchanged", async () => {
     const a = await hosted(https(randomUUID()));
     const b = await cloneOf(a, https(randomUUID()));
     const repos = new RepoService(deps());
-    const ra = await repos.init(a.dir, cfg("a"));
-    await repos.resolve(b);
+    const ra = await repos.init(testMachine, a.dir, cfg("a"));
+    await repos.resolve(testMachine, b);
     expect(await db.prisma.repo.findUniqueOrThrow({ where: { id: ra.id } })).toEqual(ra);
   });
 
@@ -200,38 +200,38 @@ describe("repo identity", () => {
     const a = await hosted(https(project));
     const b = await cloneOf(a, ssh(project));
     const repos = new RepoService(deps());
-    const ra = await repos.init(a.dir, cfg("a"));
-    expect((await repos.resolve(b)).repo?.id).toBe(ra.id);
-    expect(await codeOf(repos.init(b, cfg("b")))).toBe("ALREADY_REGISTERED");
+    const ra = await repos.init(testMachine, a.dir, cfg("a"));
+    expect((await repos.resolve(testMachine, b)).repo?.id).toBe(ra.id);
+    expect(await codeOf(repos.init(testMachine, b, cfg("b")))).toBe("ALREADY_REGISTERED");
   });
 
   it("remote added, then removed in place -> same repo, key kept", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, cfg("g"));
+    const repo = await repos.init(testMachine, g.dir, cfg("g"));
     expect(repo.projectKey).toBe(`path:${repo.localPath}`);
 
     const project = randomUUID();
     await g.git(["remote", "add", "origin", https(project)]);
-    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
+    expect((await repos.resolve(testMachine, g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
     await g.git(["remote", "remove", "origin"]);
-    expect((await repos.resolve(g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
-    expect(await codeOf(repos.init(g.dir, cfg("again")))).toBe("ALREADY_REGISTERED");
+    expect((await repos.resolve(testMachine, g.dir)).repo).toMatchObject({ id: repo.id, projectKey: key(project) });
+    expect(await codeOf(repos.init(testMachine, g.dir, cfg("again")))).toBe("ALREADY_REGISTERED");
   });
 
   it("remote changed to another project -> asks; relink moves the repo there", async () => {
     const g = await hosted(https(randomUUID()));
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, cfg("g"));
+    const repo = await repos.init(testMachine, g.dir, cfg("g"));
     const renamed = randomUUID();
     await g.git(["remote", "set-url", "origin", ssh(renamed)]);
 
-    const r = await repos.resolve(g.dir);
+    const r = await repos.resolve(testMachine, g.dir);
     expect(r.repo).toBeNull();
     expect(r.relinkCandidate?.id).toBe(repo.id);
     expect(await db.prisma.repo.findUniqueOrThrow({ where: { id: repo.id } })).toEqual(repo);
-    expect(await repos.relink(g.dir)).toMatchObject({ id: repo.id, projectKey: key(renamed), remoteUrl: ssh(renamed) });
-    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
+    expect(await repos.relink(testMachine, g.dir)).toMatchObject({ id: repo.id, projectKey: key(renamed), remoteUrl: ssh(renamed) });
+    expect((await repos.resolve(testMachine, g.dir)).repo?.id).toBe(repo.id);
   });
 
   it("a clone re-pointed to a new project does not take over the original repo", async () => {
@@ -239,36 +239,36 @@ describe("repo identity", () => {
     const a = await hosted(https(pa));
     const b = await cloneOf(a, https(pa));
     const repos = new RepoService(deps());
-    const ra = await repos.init(a.dir, cfg("a"));
+    const ra = await repos.init(testMachine, a.dir, cfg("a"));
     // The clone was opened last, so the repo's localPath is the clone's folder.
-    expect((await repos.resolve(b)).repo?.id).toBe(ra.id);
+    expect((await repos.resolve(testMachine, b)).repo?.id).toBe(ra.id);
     await a.git(["remote", "set-url", "origin", https(pb)], b);
 
-    expect((await repos.resolve(b)).repo).toBeNull();
-    expect((await repos.resolve(a.dir)).repo).toMatchObject({ id: ra.id, projectKey: key(pa) });
-    const rb = await repos.init(b, cfg("b"));
+    expect((await repos.resolve(testMachine, b)).repo).toBeNull();
+    expect((await repos.resolve(testMachine, a.dir)).repo).toMatchObject({ id: ra.id, projectKey: key(pa) });
+    const rb = await repos.init(testMachine, b, cfg("b"));
     expect(rb.id).not.toBe(ra.id);
-    expect((await repos.resolve(a.dir)).repo?.id).toBe(ra.id);
+    expect((await repos.resolve(testMachine, a.dir)).repo?.id).toBe(ra.id);
   });
 
   it("relink without a remote keeps the hosted project key", async () => {
     const project = randomUUID();
     const g = await hosted(https(project));
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, cfg("g"));
+    const repo = await repos.init(testMachine, g.dir, cfg("g"));
     await g.git(["remote", "remove", "origin"]);
     await rewriteHistory(g);
-    expect((await repos.resolve(g.dir)).relinkCandidate?.id).toBe(repo.id);
-    expect(await repos.relink(g.dir)).toMatchObject({ id: repo.id, projectKey: key(project) });
-    expect((await repos.resolve(g.dir)).repo?.id).toBe(repo.id);
+    expect((await repos.resolve(testMachine, g.dir)).relinkCandidate?.id).toBe(repo.id);
+    expect(await repos.relink(testMachine, g.dir)).toMatchObject({ id: repo.id, projectKey: key(project) });
+    expect((await repos.resolve(testMachine, g.dir)).repo?.id).toBe(repo.id);
   });
 
   it("history rewritten, same remote -> same repo", async () => {
     const g = await hosted(https(randomUUID()));
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, cfg("g"));
+    const repo = await repos.init(testMachine, g.dir, cfg("g"));
     await rewriteHistory(g);
-    const r = await repos.resolve(g.dir);
+    const r = await repos.resolve(testMachine, g.dir);
     expect(r.repo?.id).toBe(repo.id);
     expect(r.relinkCandidate).toBeNull();
     expect(r.info.rootCommit).not.toBe(repo.rootCommit);
@@ -278,28 +278,28 @@ describe("repo identity", () => {
   it("no remote, folder moved -> relink", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    const repo = await repos.init(g.dir, cfg("g"));
+    const repo = await repos.init(testMachine, g.dir, cfg("g"));
     const moved = `${g.dir}-moved`;
     await rename(g.dir, moved);
 
-    const r = await repos.resolve(moved);
+    const r = await repos.resolve(testMachine, moved);
     expect(r.repo).toBeNull();
     expect(r.relinkCandidate?.id).toBe(repo.id);
-    const relinked = await repos.relink(moved);
+    const relinked = await repos.relink(testMachine, moved);
     expect(relinked).toMatchObject({
       id: repo.id,
       localPath: r.info.mainCheckoutPath,
       projectKey: `path:${r.info.mainCheckoutPath}`,
     });
-    expect((await repos.resolve(moved)).repo?.id).toBe(repo.id);
+    expect((await repos.resolve(testMachine, moved)).repo?.id).toBe(repo.id);
   });
 
   it("no remote, history rewritten -> init points to harness_relink", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    await repos.init(g.dir, cfg("g"));
+    await repos.init(testMachine, g.dir, cfg("g"));
     await rewriteHistory(g);
-    const err = (await repos.init(g.dir, cfg("again")).catch((e: unknown) => e)) as HarnessError;
+    const err = (await repos.init(testMachine, g.dir, cfg("again")).catch((e: unknown) => e)) as HarnessError;
     expect(err.code).toBe("ALREADY_REGISTERED");
     expect(err.fix).toContain("harness_relink");
   });
@@ -307,7 +307,7 @@ describe("repo identity", () => {
   it("two inits at once -> one repo, one ALREADY_REGISTERED", async () => {
     const g = await hosted(https(randomUUID()));
     const repos = new RepoService(deps());
-    const codes = await Promise.all([codeOf(repos.init(g.dir, cfg("x"))), codeOf(repos.init(g.dir, cfg("y")))]);
+    const codes = await Promise.all([codeOf(repos.init(testMachine, g.dir, cfg("x"))), codeOf(repos.init(testMachine, g.dir, cfg("y")))]);
     expect(codes.sort()).toEqual(["ALREADY_REGISTERED", "NO_ERROR"]);
   });
 });
@@ -317,8 +317,8 @@ describe("SessionService", () => {
     const g = await fixture(dirName);
     const repos = new RepoService(deps());
     const sessions = new SessionService(deps());
-    await repos.init(g.dir, { name, hardConstraints: [], checkCommands: [] });
-    const { repo, info } = await repos.require(g.dir);
+    await repos.init(testMachine, g.dir, { name, hardConstraints: [], checkCommands: [] });
+    const { repo, info } = await repos.require(testMachine, g.dir);
     return { g, repos, sessions, repo, info };
   }
 
@@ -355,7 +355,7 @@ describe("SessionService", () => {
       g.dir.replace(/\\/g, "/") + "/",
     ];
     for (const v of variants) {
-      const r = await repos.require(v);
+      const r = await repos.require(testMachine, v);
       expect(r.info.worktreePath, v).toBe(info.worktreePath);
       const s = await sessions.openOrReuse(r.repo, r.info);
       expect(s.reused, v).toBe(true);
@@ -454,7 +454,7 @@ describe("SessionService", () => {
     expect(row.endedAt?.toISOString()).toBe("2030-02-01T00:00:00.000Z");
     expect(await sessions.abandonIfOpen(session.id)).toBe(false);
 
-    const wInfo = (await repos.require(await g.worktree("s5b-closed"))).info;
+    const wInfo = (await repos.require(testMachine, await g.worktree("s5b-closed"))).info;
     const { session: closed } = await sessions.openOrReuse(repo, wInfo);
     await sessions.close(closed.id, { status: "clean", endCommit: wInfo.headSha, summary: "s", notes: {}, handoffReport: {} });
     expect(await sessions.abandonIfOpen(closed.id)).toBe(false);
@@ -472,7 +472,7 @@ describe("SessionService", () => {
 
     // own pid is never swept
     const wt = await g.worktree("f2");
-    const wInfo = (await new RepoService(deps()).require(wt)).info;
+    const wInfo = (await new RepoService(deps()).require(testMachine, wt)).info;
     await mine.openOrReuse(repo, wInfo);
     expect(await mine.sweepDead(repo.id, () => false)).toBe(0);
   });
@@ -486,11 +486,11 @@ describe("SessionService", () => {
     await deadA.openOrReuse(a.repo, a.info);
     await aliveB.openOrReuse(b.repo, b.info);
     const wt = await b.g.worktree("sw-b2");
-    const wInfo = (await new RepoService(deps()).require(wt)).info;
+    const wInfo = (await new RepoService(deps()).require(testMachine, wt)).info;
     await deadB.openOrReuse(b.repo, wInfo);
 
     const mine = new SessionService(deps());
-    const own = await mine.openOrReuse(a.repo, (await new RepoService(deps()).require(await a.g.worktree("sw-a2"))).info);
+    const own = await mine.openOrReuse(a.repo, (await new RepoService(deps()).require(testMachine, await a.g.worktree("sw-a2"))).info);
 
     // Only this test's two dead pids are "dead": rows of other tests in the shared schema stay out of it.
     const isAlive = (pid: number) => pid !== 987011 && pid !== 987013;
@@ -509,8 +509,8 @@ describe("recordEvent", () => {
   it("truncates a 10 KB input; closed DB does not throw", async () => {
     const g = await fixture();
     const repos = new RepoService(deps());
-    await repos.init(g.dir, { name: "e1", hardConstraints: [], checkCommands: [] });
-    const { repo, info } = await repos.require(g.dir);
+    await repos.init(testMachine, g.dir, { name: "e1", hardConstraints: [], checkCommands: [] });
+    const { repo, info } = await repos.require(testMachine, g.dir);
     const { session } = await new SessionService(deps()).openOrReuse(repo, info);
 
     await recordEvent(db.prisma, session.id, { kind: "tool_call", name: "t", input: { big: "x".repeat(10_000) }, output: { ok: 1 }, ok: true, durationMs: 3 });

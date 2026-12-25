@@ -18,7 +18,7 @@ beforeAll(async () => {
   db = await createTestDb();
   f = await createGitRepo();
   const setup = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  repoId = (await setup.repos.init(f.dir, { name: "server", hardConstraints: [], checkCommands: [] })).id;
+  repoId = (await setup.repos.init(setup.localMachine, f.dir, { name: "server", hardConstraints: [], checkCommands: [] })).id;
   await setup.shutdown();
 });
 

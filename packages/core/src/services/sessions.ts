@@ -1,7 +1,7 @@
 import { HarnessError } from "../errors.js";
 import type { Prisma, Repo, Session } from "../generated/prisma/client.js";
-import type { WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Checkout } from "../machine/types.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { isPidAlive } from "./liveness.js";
 
@@ -23,7 +23,7 @@ export class SessionService {
 
   async openOrReuse(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
   ): Promise<{ session: Session; reused: boolean; previous: Session | null }> {
     const { prisma, now, pid } = this.deps;
     const existing = await this.findOpen(repo.id, info.worktreePath);
@@ -64,7 +64,7 @@ export class SessionService {
     });
   }
 
-  async requireOpen(repo: Repo, info: WorktreeInfo): Promise<Session> {
+  async requireOpen(repo: Repo, info: Checkout): Promise<Session> {
     const open = await this.findOpen(repo.id, info.worktreePath);
     if (!open) {
       throw new HarnessError({
@@ -81,7 +81,7 @@ export class SessionService {
   }
 
   /** Like requireOpen, but a worktree without an open session is not an error: returns null. */
-  async touchOpen(repo: Repo, info: WorktreeInfo): Promise<Session | null> {
+  async touchOpen(repo: Repo, info: Checkout): Promise<Session | null> {
     const open = await this.findOpen(repo.id, info.worktreePath);
     if (!open) return null;
     return this.deps.prisma.session.update({

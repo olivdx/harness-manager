@@ -1,8 +1,8 @@
 import { HarnessError } from "../errors.js";
 import type { Repo, RunKind, RunStatus, VerificationRun } from "../generated/prisma/client.js";
-import { currentBranch, headOf, isDirty } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
-import { execCommand, lastLines, type ExecResult } from "../runner/exec.js";
+import type { Machine } from "../machine/types.js";
+import { lastLines, type ExecResult } from "../runner/exec.js";
 import { acquireSlot, type Slot } from "../runner/queue.js";
 import { maskSecrets } from "../secrets/mask.js";
 import { recordEvent } from "./events.js";
@@ -28,6 +28,8 @@ export interface RunView {
 export interface StartRunRequest {
   repo: Repo;
   sessionId: string | null;
+  /** Where the worktree is and the command runs. */
+  machine: Machine;
   worktreePath: string;
   kind: RunKind;
   command: string;
@@ -83,9 +85,9 @@ function toView(r: VerificationRun): RunView {
 }
 
 /** True when the worktree is no longer on the run's branch and commit, or they cannot be read. */
-async function hasMoved(run: VerificationRun): Promise<boolean> {
+async function hasMoved(run: VerificationRun, ops: Machine["ops"]): Promise<boolean> {
   try {
-    const [branch, commitSha] = await Promise.all([currentBranch(run.cwd), headOf(run.cwd)]);
+    const [branch, commitSha] = await Promise.all([ops.currentBranch(run.cwd), ops.headOf(run.cwd)]);
     return (branch ?? "HEAD") !== run.branch || commitSha !== run.commitSha;
   } catch {
     return true;
@@ -113,7 +115,8 @@ export class RunService {
   async start(req: StartRunRequest): Promise<string> {
     const { prisma, pid, now } = this.deps;
     const cwd = req.worktreePath;
-    const [branch, commitSha, dirty] = await Promise.all([currentBranch(cwd), headOf(cwd), isDirty(cwd)]);
+    const { ops } = req.machine;
+    const [branch, commitSha, dirty] = await Promise.all([ops.currentBranch(cwd), ops.headOf(cwd), ops.isDirty(cwd)]);
     pendingStarts++;
     let id: string;
     try {
@@ -313,19 +316,16 @@ export class RunService {
           });
           before = await this.loadSecrets();
           try {
-            res = await execCommand({
-              command: req.command,
-              cwd: req.worktreePath,
-              shell: req.repo.shell,
-              timeoutSec: req.timeoutSec,
+            res = await req.machine.ops.exec(
+              { command: req.command, cwd: req.worktreePath, shell: req.repo.shell, timeoutSec: req.timeoutSec },
               signal,
-            });
+            );
             if (res.aborted) {
               status = "error";
               note = `harness: ${EXITING}`;
             } else {
               status = res.timedOut ? "timed_out" : res.exitCode === 0 ? "passed" : "failed";
-              headMoved = await hasMoved(row);
+              headMoved = await hasMoved(row, req.machine.ops);
               if (headMoved) note = HEAD_MOVED;
             }
           } catch (e) {

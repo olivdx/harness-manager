@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Harness } from "@harness/core";
+import type { Harness, Machine } from "@harness/core";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 import { INSTRUCTIONS } from "./instructions.js";
@@ -25,12 +25,15 @@ function passThroughSchema(shape: ToolDef["input"]): z.ZodObject<ToolDef["input"
 }
 
 export interface McpServerOptions {
+  /** The machine the client works on; defaults to the harness's own. */
+  machine?: Machine;
   /** Called whenever a tool call touches a harness session (the HTTP host tracks which MCP session owns it). */
   onHarnessSession?: (id: string) => void;
 }
 
 export function createMcpServer(harness: Harness, opts: McpServerOptions = {}): McpServer {
   const server = new McpServer({ name: "harness-manager", version: pkg.version }, { instructions: INSTRUCTIONS });
+  const machine = opts.machine ?? harness.localMachine;
   const resolveRepoRoot = createRootResolver(server);
 
   for (const tool of ALL_TOOLS) {
@@ -45,7 +48,7 @@ export function createMcpServer(harness: Harness, opts: McpServerOptions = {}): 
           params: { progressToken, progress: counter, message },
         });
       };
-      return invokeTool(ALL_TOOLS, tool.name, args, { harness, resolveRepoRoot, reportProgress, session: opts.onHarnessSession });
+      return invokeTool(ALL_TOOLS, tool.name, args, { harness, machine, resolveRepoRoot, reportProgress, session: opts.onHarnessSession });
     });
   }
 
