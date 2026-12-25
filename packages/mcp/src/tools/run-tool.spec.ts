@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { Harness } from "@harness/core";
+import type { Harness, Machine } from "@harness/core";
 import { invokeTool } from "./run-tool.js";
 import type { ToolContext, ToolDef } from "./types.js";
 
 const baseCtx = (over: Partial<ToolContext> = {}): ToolContext => ({
   harness: {} as Harness,
+  machine: {} as Machine,
   resolveRepoRoot: async (a) => a!,
   reportProgress: async () => {},
   ...over,

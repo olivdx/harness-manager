@@ -6,7 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { createHarness, HarnessError, normalizePath, type Harness } from "@harness/core";
+import { createHarness, HarnessError, type Harness } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
 import { createRootResolver } from "../roots.js";
 import { ALL_TOOLS } from "./index.js";
@@ -21,7 +21,7 @@ const fixtures: GitFixture[] = [];
 beforeAll(async () => {
   db = await createTestDb();
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  ctx = { harness, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
+  ctx = { harness, machine: harness.localMachine, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
 });
 
 afterAll(async () => {
@@ -199,7 +199,6 @@ describe("read tools touch the session (M4)", () => {
 });
 
 const uri = (p: string) => pathToFileURL(path.resolve(p)).href;
-const norm = (p: string) => normalizePath(path.resolve(p));
 
 describe("createRootResolver", () => {
   async function connect(roots: string[] | null) {
@@ -234,14 +233,14 @@ describe("createRootResolver", () => {
     await expect(createRootResolver(server)(undefined)).rejects.toMatchObject({ code: "VALIDATION" });
   });
 
-  it("one root resolves to its normalized path, and the cache follows roots/list_changed", async () => {
+  it("one root resolves to its URI, unchanged, and the cache follows roots/list_changed", async () => {
     const { server, client, setRoots } = await connect([uri("w/app")]);
     const resolve = createRootResolver(server);
-    expect(await resolve(undefined)).toBe(norm("w/app"));
+    expect(await resolve(undefined)).toBe(uri("w/app"));
     setRoots([uri("w/other")]);
-    expect(await resolve(undefined)).toBe(norm("w/app")); // cached
+    expect(await resolve(undefined)).toBe(uri("w/app")); // cached
     await client.sendRootsListChanged();
     await new Promise((r) => setTimeout(r, 50));
-    expect(await resolve(undefined)).toBe(norm("w/other"));
+    expect(await resolve(undefined)).toBe(uri("w/other"));
   });
 });

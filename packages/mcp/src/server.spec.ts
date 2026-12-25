@@ -1,8 +1,10 @@
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createHarness, HARNESS_TOOL_NAMES, type Harness } from "@harness/core";
-import { createTestDb, type TestDb } from "@harness/core/testing";
+import { createGitRepo, createTestDb, type TestDb } from "@harness/core/testing";
 import { createMcpServer } from "./server.js";
 import { PROMPTS } from "./prompts.js";
 
@@ -31,6 +33,35 @@ const promptText = async (name: string, args?: Record<string, string>) => {
 };
 
 describe("createMcpServer", () => {
+  it("works on the machine it is given, which reads the client's root as the client sent it", async () => {
+    const f = await createGitRepo();
+    const root = pathToFileURL(f.dir).href;
+    const seen: string[] = [];
+    const { ops } = harness.localMachine;
+    const machine = {
+      ...harness.localMachine,
+      ops: {
+        ...ops,
+        inspectWorktree: (r: string) => {
+          seen.push(r);
+          return ops.inspectWorktree(r);
+        },
+      },
+    };
+    const other = new Client({ name: "c", version: "0" }, { capabilities: { roots: {} } });
+    other.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: [{ uri: root }] }));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([createMcpServer(harness, { machine }).connect(a), other.connect(b)]);
+      const r = await other.callTool({ name: "harness_get_context", arguments: {} });
+      expect(r.isError).toBeUndefined();
+      expect(seen).toEqual([root]);
+    } finally {
+      await other.close();
+      await f.dispose();
+    }
+  });
+
   it("instructions carry the operating rules", () => {
     const text = client.getInstructions() ?? "";
     expect(text).toContain("harness_get_context");

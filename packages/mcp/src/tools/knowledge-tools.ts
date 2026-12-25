@@ -11,7 +11,7 @@ export const knowledgeTools: ToolDef[] = [
     input: { repoRoot, ...NotesPatchSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...patch } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.knowledge.updateNotes(repo, patch), sessionId: session.id };
@@ -24,7 +24,7 @@ export const knowledgeTools: ToolDef[] = [
     input: { repoRoot, ...DecisionInputSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...input } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.knowledge.addDecision(repo, input), sessionId: session.id };
@@ -36,7 +36,7 @@ export const knowledgeTools: ToolDef[] = [
       "List the repo's recorded decisions, newest first. Needs a registered repo; no session required. Optional limit (1-200, default 50).",
     input: { repoRoot, limit: z.number().int().min(1).max(200).optional() },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.listDecisions(repo.id, args.limit) };
     },
@@ -48,7 +48,7 @@ export const knowledgeTools: ToolDef[] = [
     input: { repoRoot, ...AgentInputSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...input } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.knowledge.upsertAgent(repo, input), sessionId: session.id };
@@ -61,7 +61,7 @@ export const knowledgeTools: ToolDef[] = [
     input: { repoRoot, ...DocInputSchema.shape },
     async handler(args, ctx) {
       const { repoRoot: r, ...input } = args;
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(r));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(r));
       const session = await ctx.harness.sessions.requireOpen(repo, info);
       ctx.session?.(session.id);
       return { data: await ctx.harness.knowledge.saveDoc(repo, input), sessionId: session.id };
@@ -73,7 +73,7 @@ export const knowledgeTools: ToolDef[] = [
       "Read one document (spec, plan, topic or note) with its full body by slug. Needs a registered repo; no session required. Use harness_list_docs to find slugs.",
     input: { repoRoot, slug: DocInputSchema.shape.slug },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.getDoc(repo.id, args.slug) };
     },
@@ -84,7 +84,7 @@ export const knowledgeTools: ToolDef[] = [
       "List the repo's documents (slug, kind, title, trigger, updatedAt; no bodies). Needs a registered repo; no session required. Optional kind filter: spec, plan, topic, note.",
     input: { repoRoot, kind: z.enum(["spec", "plan", "topic", "note"]).optional() },
     async handler(args, ctx) {
-      const { info, repo } = await ctx.harness.repos.require(await ctx.resolveRepoRoot(args.repoRoot));
+      const { info, repo } = await ctx.harness.repos.require(ctx.machine, await ctx.resolveRepoRoot(args.repoRoot));
       await touchSession(ctx, repo, info);
       return { data: await ctx.harness.knowledge.listDocs(repo.id, args.kind) };
     },

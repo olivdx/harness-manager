@@ -2,6 +2,7 @@ import { withDbErrors } from "../db/client.js";
 import { OPERATING_RULES, UNMANAGED_RULES } from "../domain/operating-rules.js";
 import type { DocKind, FeatureState, RepoStatus, SessionStatus } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Machine } from "../machine/types.js";
 import type { CheckCommand } from "../schemas/index.js";
 import { budgetSkills, type SkillListing, type SkillSourceListing } from "../skills/catalog.js";
 import type { ChecksService } from "./checks.js";
@@ -139,13 +140,13 @@ export class ContextService {
     return all.filter((s) => s.readable).map(({ name, description }) => ({ name, description }));
   }
 
-  getContext(repoRoot: string): Promise<ContextResult> {
-    return withDbErrors(() => this.build(repoRoot), this.deps.databaseUrl);
+  getContext(machine: Machine, repoRoot: string): Promise<ContextResult> {
+    return withDbErrors(() => this.build(machine, repoRoot), this.deps.databaseUrl);
   }
 
-  private async build(repoRoot: string): Promise<ContextResult> {
+  private async build(machine: Machine, repoRoot: string): Promise<ContextResult> {
     const { prisma } = this.deps;
-    const { info, repo, relinkCandidate } = await this.repos.resolve(repoRoot);
+    const { info, repo, relinkCandidate } = await this.repos.resolve(machine, repoRoot);
     if (!repo) {
       const [installed, secrets] = await Promise.all([installedSkills(this.deps), this.listSecrets()]);
       return { managed: false, relinkSuggested: relinkCandidate !== null, rules: UNMANAGED_RULES, ...budgetSkills(installed), secrets };

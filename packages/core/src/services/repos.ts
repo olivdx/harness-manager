@@ -1,9 +1,9 @@
 import { HarnessError } from "../errors.js";
 import type { Prisma, Repo } from "../generated/prisma/client.js";
 import { DEFAULT_AGENTS } from "../domain/default-agents.js";
-import { detectMainBranch, inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import { pathProjectKey, remoteProjectKey } from "../git/project-key.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Checkout, Machine } from "../machine/types.js";
 import {
   parseInput,
   RepoConfigInputSchema,
@@ -16,10 +16,10 @@ import { assertInstalled, skillKeys } from "./required-skills.js";
 export class RepoService {
   constructor(private readonly deps: HarnessDeps) {}
 
-  async init(repoRoot: string, raw: RepoConfigInput): Promise<Repo> {
+  async init(machine: Machine, repoRoot: string, raw: RepoConfigInput): Promise<Repo> {
     // Validated here too (not only at the tool boundary): repo-supplied regexes must compile and guards stay on.
     const input = parseInput(RepoConfigInputSchema, raw, "repo config");
-    const info = await inspectWorktree(repoRoot);
+    const info = await checkout(machine, repoRoot);
     const projectKey = projectKeyOf(info);
     const existing =
       (await this.findRegistered(info)) ?? (await this.deps.prisma.repo.findUnique({ where: { projectKey } }));
@@ -73,7 +73,7 @@ export class RepoService {
    * commit; else the same folder and root commit (its remote was added or removed). A remote that now
    * names another project is never matched: it may be a new project split from this one.
    */
-  private async findRegistered(info: WorktreeInfo): Promise<Repo | null> {
+  private async findRegistered(info: Checkout): Promise<Repo | null> {
     const { prisma } = this.deps;
     const projectKey = remoteProjectKey(info.remoteUrl);
     const sameProject = projectKey ? await prisma.repo.findUnique({ where: { projectKey } }) : null;
@@ -91,7 +91,7 @@ export class RepoService {
   }
 
   /** A repo that is probably this one, but only the user can tell: same folder, or a moved one without a remote. */
-  private async findRelinkCandidate(info: WorktreeInfo): Promise<Repo | null> {
+  private async findRelinkCandidate(info: Checkout): Promise<Repo | null> {
     const { prisma } = this.deps;
     const orderBy = { updatedAt: "desc" } as const;
     const samePath = await prisma.repo.findFirst({ where: { localPath: info.mainCheckoutPath }, orderBy });
@@ -103,9 +103,10 @@ export class RepoService {
   }
 
   async resolve(
+    machine: Machine,
     repoRoot: string,
-  ): Promise<{ info: WorktreeInfo; repo: Repo | null; relinkCandidate: Repo | null }> {
-    const info = await inspectWorktree(repoRoot);
+  ): Promise<{ info: Checkout; repo: Repo | null; relinkCandidate: Repo | null }> {
+    const info = await checkout(machine, repoRoot);
     const repo = await this.findRegistered(info);
     if (!repo) return { info, repo: null, relinkCandidate: await this.findRelinkCandidate(info) };
 
@@ -120,14 +121,14 @@ export class RepoService {
     return { info, repo: updated, relinkCandidate: null };
   }
 
-  async require(repoRoot: string): Promise<{ info: WorktreeInfo; repo: Repo }> {
-    const { info, repo, relinkCandidate } = await this.resolve(repoRoot);
+  async require(machine: Machine, repoRoot: string): Promise<{ info: Checkout; repo: Repo }> {
+    const { info, repo, relinkCandidate } = await this.resolve(machine, repoRoot);
     if (repo) return { info, repo };
     throw notRegistered(info, relinkCandidate);
   }
 
-  async relink(repoRoot: string): Promise<Repo> {
-    const { info, repo, relinkCandidate } = await this.resolve(repoRoot);
+  async relink(machine: Machine, repoRoot: string): Promise<Repo> {
+    const { info, repo, relinkCandidate } = await this.resolve(machine, repoRoot);
     if (repo) return repo;
     if (!relinkCandidate) {
       throw new HarnessError({
@@ -172,12 +173,17 @@ export class RepoService {
     return this.deps.prisma.repo.update({ where: { id: repo.id }, data });
   }
 
-  mainBranch(repo: Repo, info: WorktreeInfo): Promise<string> {
-    return detectMainBranch(info.worktreePath, repo.mainBranch);
+  mainBranch(repo: Repo, info: Checkout): Promise<string> {
+    return info.machine.ops.detectMainBranch(info.worktreePath, repo.mainBranch);
   }
 }
 
-function projectKeyOf(info: WorktreeInfo): string {
+/** The only place that ties a worktree to its machine. */
+async function checkout(machine: Machine, repoRoot: string): Promise<Checkout> {
+  return { ...(await machine.ops.inspectWorktree(repoRoot)), machine };
+}
+
+function projectKeyOf(info: Checkout): string {
   return remoteProjectKey(info.remoteUrl) ?? pathProjectKey(info.mainCheckoutPath);
 }
 
@@ -185,7 +191,7 @@ function isPathKey(projectKey: string): boolean {
   return projectKey.startsWith(pathProjectKey(""));
 }
 
-function alreadyRegistered(repo: Repo, info: WorktreeInfo): HarnessError {
+function alreadyRegistered(repo: Repo, info: Checkout): HarnessError {
   return new HarnessError({
     code: "ALREADY_REGISTERED",
     error: `Repo "${repo.name}" is already registered`,
@@ -197,7 +203,7 @@ function alreadyRegistered(repo: Repo, info: WorktreeInfo): HarnessError {
   });
 }
 
-function notRegistered(info: WorktreeInfo, candidate: Repo | null): HarnessError {
+function notRegistered(info: Checkout, candidate: Repo | null): HarnessError {
   return new HarnessError({
     code: "REPO_NOT_REGISTERED",
     error: "This repo is not registered with the harness",

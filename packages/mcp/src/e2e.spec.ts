@@ -14,7 +14,7 @@ let f: GitFixture;
 beforeAll(async () => {
   db = await createTestDb();
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  ctx = { harness, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
+  ctx = { harness, machine: harness.localMachine, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
 });
 
 afterAll(async () => {
@@ -28,6 +28,7 @@ type Res = { content: Array<{ text: string }>; isError?: boolean };
 const json = (r: Res) => JSON.parse(r.content[0]!.text);
 const ok = (r: Res) => {
   expect(r.isError, r.content[0]?.text).toBeUndefined();
+  expect(r.content[0]!.text).not.toMatch(/"(machine|ops)":/); // internal to the server
   return json(r);
 };
 const FILE_VERIFY = (file: string) => `node -e "require('fs').accessSync('${file}')"`;

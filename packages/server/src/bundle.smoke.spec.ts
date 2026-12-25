@@ -39,7 +39,7 @@ beforeAll(async () => {
   db = await createTestDb();
   fixture = await createGitRepo();
   const setup = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  await setup.repos.init(fixture.dir, { name: "smoke", hardConstraints: [], checkCommands: [] });
+  await setup.repos.init(setup.localMachine, fixture.dir, { name: "smoke", hardConstraints: [], checkCommands: [] });
   await setup.shutdown();
 }, 180_000);
 

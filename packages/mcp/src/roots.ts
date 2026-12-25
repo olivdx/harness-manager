@@ -1,8 +1,7 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { HarnessError, normalizePath } from "@harness/core";
+import { HarnessError } from "@harness/core";
 
 const LIST_ROOTS_TIMEOUT_MS = 5000;
 
@@ -16,6 +15,7 @@ const NEED_ROOT = (cause?: string) =>
 
 const isAbsolute = (p: string) => path.isAbsolute(p) || path.win32.isAbsolute(p) || path.posix.isAbsolute(p);
 
+/** Resolves to what the caller or the client gave, unchanged: a path or a file:// URI that only its own machine can read. */
 export function createRootResolver(server: McpServer): (arg: string | undefined) => Promise<string> {
   let cache: string[] | undefined;
   let generation = 0;
@@ -52,6 +52,6 @@ export function createRootResolver(server: McpServer): (arg: string | undefined)
       if (cacheable && generation === started) cache = uris;
     }
     if (uris.length !== 1) throw NEED_ROOT();
-    return normalizePath(fileURLToPath(uris[0]!));
+    return uris[0]!;
   };
 }

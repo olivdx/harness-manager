@@ -13,7 +13,7 @@ const fixtures: GitFixture[] = [];
 beforeAll(async () => {
   db = await createTestDb();
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
-  ctx = { harness, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
+  ctx = { harness, machine: harness.localMachine, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
 });
 
 afterAll(async () => {

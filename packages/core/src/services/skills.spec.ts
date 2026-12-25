@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HarnessError } from "../errors.js";
 import type { HarnessDeps } from "../harness.js";
+import { localMachine, type Machine } from "../machine/index.js";
 import { GitSkillFetcher } from "../skills/fetcher.js";
-import { SkillMirror } from "../skills/mirror.js";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
 import { SkillService } from "./skills.js";
 
@@ -26,16 +26,26 @@ const md = (name: string, description: string, body = "# Body\n") => `---\nname:
 const ALPHA = md("alpha", "Alpha skill", "# Alpha\n");
 const BETA = md("beta", "Beta skill");
 
-/** A mirror whose next `failWrites` writes fail, like a folder locked by another process. */
-class FlakyMirror extends SkillMirror {
-  failWrites = 0;
-  override async write(...args: Parameters<SkillMirror["write"]>): Promise<void> {
-    if (this.failWrites > 0) {
-      this.failWrites--;
-      throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
-    }
-    return super.write(...args);
-  }
+const machineAt = (skillsDir: string) => localMachine({ maxParallelRuns: 2, skillsDir });
+
+/** A machine whose next `failWrites` skill writes fail, like a folder locked by another process. */
+function flakyMachine(skillsDir: string): Machine & { failWrites: number } {
+  const real = machineAt(skillsDir);
+  const flaky = {
+    ...real,
+    failWrites: 0,
+    ops: {
+      ...real.ops,
+      writeSkill: async (...args: Parameters<Machine["ops"]["writeSkill"]>) => {
+        if (flaky.failWrites > 0) {
+          flaky.failWrites--;
+          throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+        }
+        return real.ops.writeSkill(...args);
+      },
+    },
+  };
+  return flaky;
 }
 
 function deps(): HarnessDeps {
@@ -86,7 +96,7 @@ async function kit(repo: string, service: SkillService = svc) {
 beforeAll(async () => {
   db = await createTestDb();
   skillsDir = await fs.mkdtemp(path.join(os.tmpdir(), "hm-skills-dir-"));
-  svc = new SkillService(deps(), fetcher, new SkillMirror(skillsDir));
+  svc = new SkillService(deps(), fetcher, machineAt(skillsDir));
 }, 120_000);
 
 afterAll(async () => {
@@ -195,7 +205,7 @@ describe("install", () => {
 
   it("refuses a too-large skill; install all skips it", async () => {
     const betaTotal = Buffer.byteLength(BETA);
-    const small = new SkillService(deps(), fetcher, new SkillMirror(skillsDir), { fileMax: 10_000, totalMax: betaTotal + 5 });
+    const small = new SkillService(deps(), fetcher, machineAt(skillsDir), { fileMax: 10_000, totalMax: betaTotal + 5 });
     const { src } = await kit("kit-big", small);
     expect(src.entries.map((e) => [e.dir, e.tooLarge])).toEqual([
       ["alpha", true],
@@ -352,13 +362,13 @@ describe("mirror repair", () => {
   /** Installs alpha, publishes v2 upstream and updates to it while the mirror write fails. */
   async function driftedUpdate(repo: string) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hm-skills-flaky-"));
-    const mirror = new FlakyMirror(dir);
-    const service = new SkillService(deps(), fetcher, mirror);
+    const machine = flakyMachine(dir);
+    const service = new SkillService(deps(), fetcher, machine);
     const { f, src } = await kit(repo, service);
     await service.install({ sourceId: src.id, dir: "alpha", catalogCommit: src.catalogCommit! });
     await writeRaw(f, "skills/alpha/SKILL.md", Buffer.from(md("alpha", "Alpha v2")), "alpha v2");
     const refreshed = await service.refreshSource(src.id);
-    mirror.failWrites = 1;
+    machine.failWrites = 1;
     const updated = await service.update({ key: `${repo}:alpha`, catalogCommit: refreshed.catalogCommit! });
     return { dir, service, updated, skillMd: path.join(dir, repo, "alpha", "SKILL.md") };
   }

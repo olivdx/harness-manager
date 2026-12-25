@@ -33,6 +33,12 @@ export function parseSkillFrontmatter(md: string): { name?: string; description?
 
 const joinPosix = (...parts: string[]) => parts.filter((p) => p.length > 0).join("/");
 
+/** Whether `rel` (POSIX; "" is the root) is a folder of the checkout at `root`. */
+export async function isFolder(root: string, rel: string): Promise<boolean> {
+  const st = await fs.stat(path.join(root, ...rel.split("/").filter(Boolean))).catch(() => null);
+  return st?.isDirectory() ?? false;
+}
+
 async function isFile(abs: string): Promise<boolean> {
   try {
     return (await fs.lstat(abs)).isFile();

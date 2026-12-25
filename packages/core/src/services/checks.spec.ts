@@ -2,10 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Repo, Session } from "../generated/prisma/client.js";
-import { inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Checkout } from "../machine/index.js";
 import type { HandoffInput } from "../schemas/index.js";
-import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import { checkoutOf, createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { ChecksService } from "./checks.js";
 import { FeatureService } from "./features.js";
 import { RepoService } from "./repos.js";
@@ -24,8 +24,8 @@ interface Env {
   repo: Repo;
   features: FeatureService;
   checks: ChecksService;
-  main: { info: WorktreeInfo; session: Session };
-  wt(branch: string, dirName: string): Promise<{ dir: string; info: WorktreeInfo; session: Session }>;
+  main: { info: Checkout; session: Session };
+  wt(branch: string, dirName: string): Promise<{ dir: string; info: Checkout; session: Session }>;
   setRepo(data: Record<string, unknown>): Promise<Repo>;
 }
 
@@ -38,13 +38,13 @@ async function setup(opts: { ready?: boolean; checks?: unknown[] } = {}): Promis
   const runs = new RunService(d, { values: async () => [] });
   const features = new FeatureService(d, runs, repos);
   const checks = new ChecksService(d, runs, features, repos, sessions);
-  let repo = await repos.init(git.dir, { name: "r" } as never);
+  let repo = await repos.init(testMachine, git.dir, { name: "r" } as never);
   repo = await db.prisma.repo.update({
     where: { id: repo.id },
     data: { status: opts.ready === false ? "initializing" : "ready", checkCommands: (opts.checks ?? [PASS]) as never },
   });
-  const open = async (info: WorktreeInfo) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
-  const main = await open(await inspectWorktree(git.dir));
+  const open = async (info: Checkout) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
+  const main = await open(await checkoutOf(git.dir));
   const env: Env = {
     git,
     repo,
@@ -57,7 +57,7 @@ async function setup(opts: { ready?: boolean; checks?: unknown[] } = {}): Promis
     },
     wt: async (branch, dirName) => {
       const dir = await git.worktree(branch, dirName);
-      return { dir, ...(await open(await inspectWorktree(dir))) };
+      return { dir, ...(await open(await checkoutOf(dir))) };
     },
   };
   return env;

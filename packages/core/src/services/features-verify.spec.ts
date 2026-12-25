@@ -3,9 +3,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HarnessError } from "../errors.js";
 import type { Prisma, Repo, Session, VerificationRun } from "../generated/prisma/client.js";
-import { inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
-import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import type { Checkout } from "../machine/index.js";
+import { checkoutOf, createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { FeatureService } from "./features.js";
 import { RepoService } from "./repos.js";
 import { RunService } from "./runs.js";
@@ -20,8 +20,8 @@ interface Env {
   git: GitFixture;
   repo: Repo;
   features: FeatureService;
-  main: { info: WorktreeInfo; session: Session };
-  wt(branch: string, dirName: string): Promise<{ dir: string; info: WorktreeInfo; session: Session }>;
+  main: { info: Checkout; session: Session };
+  wt(branch: string, dirName: string): Promise<{ dir: string; info: Checkout; session: Session }>;
 }
 
 async function setup(): Promise<Env> {
@@ -31,10 +31,10 @@ async function setup(): Promise<Env> {
   const repos = new RepoService(d);
   const sessions = new SessionService(d);
   const features = new FeatureService(d, new RunService(d, { values: async () => [] }), repos);
-  let repo = await repos.init(git.dir, { name: "r" } as never);
+  let repo = await repos.init(testMachine, git.dir, { name: "r" } as never);
   repo = await db.prisma.repo.update({ where: { id: repo.id }, data: { status: "ready" } });
-  const open = async (info: WorktreeInfo) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
-  const main = await open(await inspectWorktree(git.dir));
+  const open = async (info: Checkout) => ({ info, session: (await sessions.openOrReuse(repo, info)).session });
+  const main = await open(await checkoutOf(git.dir));
   return {
     git,
     repo,
@@ -42,7 +42,7 @@ async function setup(): Promise<Env> {
     main,
     wt: async (branch, dirName) => {
       const dir = await git.worktree(branch, dirName);
-      return { dir, ...(await open(await inspectWorktree(dir))) };
+      return { dir, ...(await open(await checkoutOf(dir))) };
     },
   };
 }
@@ -193,14 +193,14 @@ describe("claims never stack on an unmerged pass", () => {
     const { w } = await passing(env);
     await env.features.upsert(env.repo, env.main.session, { key: "F02", behavior: "b", verification: VERIFY, state: "not_started" } as never);
     await env.git.git(["switch", "-c", "feat/b"], w.dir);
-    const onB = await inspectWorktree(w.dir);
+    const onB = await checkoutOf(w.dir);
     const e = await err(env.features.claim(env.repo, onB, w.session, "F02"));
     expect(e.code).toBe("BRANCH_HAS_UNMERGED_TASK");
     expect(e.error).toContain("F01");
     expect(e.fix).toContain("git switch -c feat/<key>-<slug> main");
 
     await env.git.git(["switch", "-c", "feat/c", "main"], w.dir);
-    const onC = await inspectWorktree(w.dir);
+    const onC = await checkoutOf(w.dir);
     const got = await env.features.claim(env.repo, onC, w.session, "F02");
     expect(got.state).toBe("active");
     expect(got.claimBranch).toBe("feat/c");
@@ -382,7 +382,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const env = await setup();
     const { w, res } = await passing(env);
     await env.git.git(["switch", "-c", "feat/other"], w.dir);
-    const now = await inspectWorktree(w.dir);
+    const now = await checkoutOf(w.dir);
     expect(now.branch).toBe("feat/other");
     expect(await code(env.features.verify(env.repo, now, w.session, "F01", 5))).toBe("INVALID_STATE");
     const f = await get(env, "F01");
@@ -395,7 +395,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const w = await claimed(env, "F01", "feat/a", "wa");
     const f = await get(env, "F01");
     const other = await mkRun(env, f.id, { cwd: w.info.worktreePath, branch: "feat/other", queuedAt: new Date(Date.now() + 1000) });
-    await env.features.applyVerifyResult(f.id, other);
+    await env.features.applyVerifyResult(f.id, other, testMachine);
     expect((await get(env, "F01")).state).toBe("active");
   }, 60_000);
 
@@ -404,7 +404,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const w = await claimed(env, "F01", "feat/a", "wa");
     const f = await get(env, "F01");
     const old = await mkRun(env, f.id, { cwd: w.info.worktreePath, queuedAt: new Date(f.claimedAt!.getTime() - 5000) });
-    await env.features.applyVerifyResult(f.id, old);
+    await env.features.applyVerifyResult(f.id, old, testMachine);
     expect((await get(env, "F01")).state).toBe("active");
   }, 60_000);
 
@@ -413,7 +413,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const w = await claimed(env, "F01", "feat/a", "wa");
     const f = await get(env, "F01");
     const run = await mkRun(env, f.id, { cwd: w.info.worktreePath + "-elsewhere", queuedAt: new Date(Date.now() + 1000) });
-    await env.features.applyVerifyResult(f.id, run);
+    await env.features.applyVerifyResult(f.id, run, testMachine);
     expect((await get(env, "F01")).state).toBe("active");
   }, 60_000);
 
@@ -422,7 +422,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const w = await claimed(env, "F01", "feat/a", "wa");
     const f = await get(env, "F01");
     const run = await mkRun(env, f.id, { cwd: w.info.worktreePath, command: "node -e \"1\"", queuedAt: new Date(Date.now() + 1000) });
-    await env.features.applyVerifyResult(f.id, run);
+    await env.features.applyVerifyResult(f.id, run, testMachine);
     expect((await get(env, "F01")).state).toBe("active");
   }, 60_000);
 
@@ -431,7 +431,7 @@ describe("verify results are tied to the claim, branch and order", () => {
     const w = await claimed(env, "F01", "feat/a", "wa");
     const f = await get(env, "F01");
     const run = await mkRun(env, f.id, { cwd: w.info.worktreePath, queuedAt: new Date(Date.now() + 1000) });
-    await env.features.applyVerifyResult(f.id, run);
+    await env.features.applyVerifyResult(f.id, run, testMachine);
     expect((await get(env, "F01")).state).toBe("passing");
   }, 60_000);
 
@@ -444,7 +444,7 @@ describe("verify results are tied to the claim, branch and order", () => {
       cwd: w.info.worktreePath,
       queuedAt: new Date(Date.now() - 60_000),
     });
-    await env.features.applyVerifyResult(f.id, older);
+    await env.features.applyVerifyResult(f.id, older, testMachine);
     const after = await get(env, "F01");
     expect(after.regressed).toBe(false);
     expect(after.passedRunId).toBe(res.run.id);

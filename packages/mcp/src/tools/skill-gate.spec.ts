@@ -51,6 +51,7 @@ beforeAll(async () => {
   });
   ctx = {
     harness,
+    machine: harness.localMachine,
     resolveRepoRoot: async (a) => {
       if (!a) throw new Error("no root");
       return a;

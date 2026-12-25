@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HarnessError } from "../errors.js";
 import type { Repo, VerificationRun } from "../generated/prisma/client.js";
 import { createHarness, type HarnessDeps } from "../harness.js";
-import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import { createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { RunService } from "./runs.js";
 
 let db: TestDb;
@@ -43,7 +43,7 @@ describe("RunService", () => {
     const { repo, git } = await newRepo();
     const svc = service();
     const run = await svc.runToCompletion({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
     });
     expect(run.status).toBe("passed");
     expect(run.exitCode).toBe(0);
@@ -57,7 +57,7 @@ describe("RunService", () => {
   it("marks failed and timed_out", async () => {
     const { repo, git } = await newRepo();
     const svc = service();
-    const base = { repo, sessionId: null, worktreePath: git.dir, kind: "check" as const, exclusive: false };
+    const base = { repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check" as const, exclusive: false };
     const f = await svc.runToCompletion({ ...base, command: `node -e "process.exit(3)"`, timeoutSec: 30 });
     expect(f.status).toBe("failed");
     expect(f.exitCode).toBe(3);
@@ -69,7 +69,7 @@ describe("RunService", () => {
     const { repo, git } = await newRepo();
     await fs.writeFile(path.join(git.dir, "untracked.txt"), "x");
     const run = await service().runToCompletion({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
     });
     expect(run.dirty).toBe(true);
   }, 60_000);
@@ -78,7 +78,7 @@ describe("RunService", () => {
     const { repo, git } = await newRepo();
     const svc = service();
     const id = await svc.start({
-      repo, sessionId: null, worktreePath: git.dir, kind: "setup",
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "setup",
       command: `node -e "setTimeout(()=>{},3000)"`, timeoutSec: 30, exclusive: false,
     });
     const early = await svc.wait(id, 1);
@@ -93,7 +93,7 @@ describe("RunService", () => {
     const a = service();
     const b = service();
     const id = await a.start({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
     });
     const view = await b.wait(id, 20);
     expect(view.status).toBe("passed");
@@ -110,7 +110,7 @@ describe("RunService", () => {
     const svc = service();
     let finished: VerificationRun | null = null;
     const id = await svc.start({
-      repo, sessionId: session.id, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
+      repo, sessionId: session.id, machine: testMachine, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
       onFinished: async (r) => {
         await new Promise((r2) => setTimeout(r2, 300));
         finished = r;
@@ -129,7 +129,7 @@ describe("RunService", () => {
     const { repo, git } = await newRepo();
     const svc = service();
     const id = await svc.start({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check", command: ok, timeoutSec: 30, exclusive: false,
       onFinished: async () => {
         throw new Error("boom");
       },
@@ -156,7 +156,7 @@ describe("RunService", () => {
     const lost = await row(PID, "queued");
     const svc = service();
     const live = await svc.start({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check",
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check",
       command: `node -e "setTimeout(()=>{},2000)"`, timeoutSec: 30, exclusive: false,
     });
     const n = await service().sweepOrphans(() => false);
@@ -202,7 +202,7 @@ describe("RunService", () => {
       const script = path.join(tmp, "long.js");
       await fs.writeFile(script, "require('fs').writeFileSync(process.argv[2], String(process.pid)); setTimeout(() => {}, 60000);");
       const svc = service();
-      const base = { repo, sessionId: null, worktreePath: git.dir, kind: "check" as const, timeoutSec: 120 };
+      const base = { repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check" as const, timeoutSec: 120 };
       const running = await svc.start({ ...base, exclusive: true, command: `node "${script}" "${pidFile}"` });
       // Same worktree: waits for the first run's slot.
       const queued = await svc.start({ ...base, exclusive: false, command: `node "${script}" "${path.join(tmp, "never.txt")}"` });
@@ -246,7 +246,7 @@ describe("RunService", () => {
     const WITHHELD = "harness: output withheld, secrets could not be loaded for masking";
     const print = `node -e "process.stdout.write('out ${VALUE} end'); process.stderr.write('err ${VALUE} end')"`;
     const check = (repo: Repo, git: GitFixture, command: string) => ({
-      repo, sessionId: null, worktreePath: git.dir, kind: "check" as const, command, timeoutSec: 30, exclusive: false,
+      repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check" as const, command, timeoutSec: 30, exclusive: false,
     });
 
     it("are stored masked, with the secrets of the harness", async () => {
