@@ -13,9 +13,9 @@ The harness never spawns agents. For parallel work your client starts N agents, 
 
 ## Architecture
 
-![Harness architecture: agents talk to the host server over MCP and work in git worktrees; the core services run checks there, keep state in Postgres, and use ~/.harness for the secret key and the skills fetched from GitHub; the dashboard runs in Docker, and you review and merge by hand](docs/assets/architecture.png)
+![Harness architecture: on each machine with your code, Claude Code and Cursor each start their own harness-mcp, which connects to the centre over HTTP with the machine's key, runs git, verify and check commands in the worktrees and writes the skills to ~/.harness; the centre keeps its state in Postgres, reads the key for secrets from ~/.harness and fetches skills from GitHub; the dashboard runs in Docker, and you review and merge by hand](docs/assets/architecture.png)
 
-The diagram shows clients that connect directly, without a key. With `harness-mcp`, the plug sits between the client and `/mcp`, and commands and git run in the plug instead of in the server.
+For now the machine with your code and the centre are the same computer. To change the picture, open [architecture.excalidraw](docs/assets/architecture.excalidraw) in Excalidraw and export it as PNG over `docs/assets/architecture.png`.
 
 ## Requirements
 
