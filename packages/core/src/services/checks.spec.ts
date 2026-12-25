@@ -154,6 +154,17 @@ describe("ChecksService.readiness", () => {
     expect(r.runIds.length).toBe(1);
   }, 60_000);
 
+  it("reports a setup that passed but changed the commit, and skips the check commands", async () => {
+    const env = await setup({ ready: false });
+    await addFeatures(env, 3);
+    await env.setRepo({ setupCommand: "git commit --allow-empty -m x" });
+    const r = await env.checks.readiness(env.repo, env.main.info, env.main.session);
+    expect(names(r)).toEqual(["setup"]);
+    expect(r.ready).toBe(false);
+    expect(r.issues[0]!.error).toContain("changed the branch or commit");
+    expect(r.runIds.length).toBe(1);
+  }, 60_000);
+
   it("requires at least one check command", async () => {
     const env = await setup({ ready: false, checks: [] });
     await addFeatures(env, 3);
@@ -249,6 +260,16 @@ describe("ChecksService.handoff", () => {
     const runs = await db.prisma.verificationRun.findMany({ where: { repoId: env.repo.id, kind: "check" } });
     expect(runs).toHaveLength(1);
     expect(r.issues[0]?.why).toContain("exit 1");
+  }, 60_000);
+
+  it("reports a check that passed but changed the commit (checks)", async () => {
+    const env = await setup({ checks: [{ name: "commits", command: "git commit --allow-empty -m x", exclusive: false }] });
+    const w = await claimed(env);
+    const r = await env.checks.handoff(env.repo, w.info, w.session, input({ pauseNote: "p" }));
+    expect(names(r)).toEqual(["checks"]);
+    expect(r.closed).toBe(false);
+    expect(r.issues[0]!.error).toContain('Check "commits"');
+    expect(r.issues[0]!.error).toContain("changed the branch or commit");
   }, 60_000);
 
   it("closes unclean when forced with a reason", async () => {

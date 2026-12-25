@@ -241,6 +241,7 @@ model VerificationRun {
   branch     String
   commitSha  String
   dirty      Boolean
+  headMoved  Boolean   @default(false) // branch or commit changed while queued or running: the result does not count
   mergeBase  String?
   diffStat   Json?
   queuedAt   DateTime  @default(now())

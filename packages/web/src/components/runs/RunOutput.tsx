@@ -3,6 +3,7 @@ import { stripAnsi } from "@/lib/ansi";
 import { duration, shortSha } from "@/lib/format";
 import { Card } from "@/components/ui/Card";
 import { Facts } from "@/components/ui/Facts";
+import { Flag } from "@/components/ui/Flag";
 import { MonoLabel } from "@/components/ui/MonoLabel";
 import { StatusPill } from "@/components/ui/StatusPill";
 
@@ -28,7 +29,7 @@ function Stream({ label, text }: { label: string; text: string }) {
 
 /**
  * A run: its command (mono) and status pill, then exit code, duration, branch, commit (7-char
- * SHA) and whether the tree was dirty; then the stdout and stderr tails, ANSI codes stripped.
+ * SHA) and whether the tree was dirty, with a flag when the code changed during the run; then the stdout and stderr tails, ANSI codes stripped.
  */
 export function RunOutput({ run }: { run: RunDetail }) {
   return (
@@ -36,7 +37,14 @@ export function RunOutput({ run }: { run: RunDetail }) {
       <Card className="flex flex-col gap-5 p-5">
         <div className="flex items-start justify-between gap-4">
           <code className="min-w-0 break-all font-mono text-[13px] leading-5 text-fg">{run.command}</code>
-          <StatusPill kind="run" value={run.status} />
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {run.headMoved ? (
+              <Flag tone="amber" title="The branch or commit changed while this ran, so the result does not count.">
+                Code changed during the run
+              </Flag>
+            ) : null}
+            <StatusPill kind="run" value={run.status} />
+          </div>
         </div>
         <Facts
           items={[

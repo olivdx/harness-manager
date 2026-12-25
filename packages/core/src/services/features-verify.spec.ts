@@ -187,6 +187,80 @@ describe("FeatureService.verify", () => {
   }, 120_000);
 });
 
+const COMMITS = "git commit --allow-empty -m x";
+const NOT_COUNTED = "The code changed while the verification ran, so the result was not counted. Verify again.";
+
+async function setVerification(env: Env, verification: string) {
+  await db.prisma.feature.updateMany({ where: { repoId: env.repo.id, key: "F01" }, data: { verification } });
+}
+
+async function until(done: () => Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await done()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("condition not met in time");
+}
+
+describe("a verification whose code changed does not count", () => {
+  it("leaves an active task active when the command itself commits, and warns", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await setVerification(env, COMMITS);
+    const res = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(res.run).toMatchObject({ status: "passed", exitCode: 0, headMoved: true, commitSha: w.info.headSha });
+    expect(res.warnings).toEqual([NOT_COUNTED]);
+    expect(res.feature.state).toBe("active");
+    expect(res.feature.passedRunId).toBeNull();
+  }, 60_000);
+
+  it("leaves a passing task's pass and regressed flag alone, whether the command passed or failed", async () => {
+    const env = await setup();
+    const { w, res } = await passing(env);
+    for (const [command, status] of [[COMMITS, "passed"], [`${COMMITS} && node -e "process.exit(1)"`, "failed"]] as const) {
+      await setVerification(env, command);
+      const again = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+      expect(again.run).toMatchObject({ status, headMoved: true });
+      expect(again.warnings).toEqual([NOT_COUNTED]);
+      expect(again.feature).toMatchObject({ state: "passing", passedRunId: res.run.id, regressed: false });
+    }
+  }, 60_000);
+
+  it("still promotes when the command only leaves an untracked file behind", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await setVerification(env, `node -e "require('fs').writeFileSync('report.txt', 'x')"`);
+    const res = await env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    expect(res.run).toMatchObject({ status: "passed", headMoved: false });
+    expect(res.warnings).toEqual([]);
+    expect(res.feature.state).toBe("passing");
+  }, 60_000);
+
+  it("does not count a run when a commit was made while it was queued", async () => {
+    const env = await setup();
+    const w = await claimed(env, "F01", "feat/a", "wa");
+    await commitIn(env, w.dir, { "done.txt": "x" }, "add done");
+    const d: HarnessDeps = { prisma: db.prisma, databaseUrl: db.url, pid: process.pid, maxParallelRuns: 2, now: () => new Date() };
+    const runs = new RunService(d, { values: async () => [] });
+    const blocker = await runs.start({
+      repo: env.repo, sessionId: null, worktreePath: env.main.info.worktreePath, kind: "check", timeoutSec: 60, exclusive: true,
+      command: `node -e "setInterval(() => { if (require('fs').existsSync('go.txt')) process.exit(0) }, 50)"`,
+    });
+    await until(async () => (await runs.get(blocker)).status === "running");
+
+    const verifying = env.features.verify(env.repo, w.info, w.session, "F01", 60);
+    const f = await get(env, "F01");
+    await until(async () => (await db.prisma.verificationRun.count({ where: { featureId: f.id, status: "queued" } })) === 1);
+    await commitIn(env, w.dir, { "more.txt": "m" }, "more");
+    writeFileSync(path.join(env.git.dir, "go.txt"), "x");
+
+    const res = await verifying;
+    expect(res.run).toMatchObject({ status: "passed", headMoved: true });
+    expect(res.warnings).toEqual([NOT_COUNTED]);
+    expect(res.feature.state).toBe("active");
+  }, 60_000);
+});
+
 describe("claims never stack on an unmerged pass", () => {
   it("refuses a branch that carries a passing task's commit, and accepts one branched from main", async () => {
     const env = await setup();

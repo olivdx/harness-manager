@@ -145,9 +145,19 @@ export class ChecksService {
       exclusive: c.exclusive,
     });
     runIds.push(run.id);
-    if (run.status === "passed") return null;
+    if (run.status === "passed" && !run.headMoved) return null;
     const tail = lastLines(run.stdoutTail + (run.stderrTail ? "\n" + run.stderrTail : ""), 20).trim();
     const what = kind === "setup" ? "Setup command" : `Check "${name}"`;
+    if (run.status === "passed") {
+      return {
+        check: kind === "setup" ? "setup" : "checks",
+        error: `${what} passed, but something changed the branch or commit while it ran: ${command}`,
+        why: `The result of run ${run.id} does not count, because it may be for other code than the current commit.`,
+        fix: `Make sure neither the command nor anyone else commits or switches branches during the run, then ${
+          kind === "setup" ? "run harness_check_readiness again" : "try again"
+        }.`,
+      };
+    }
     return {
       check: kind === "setup" ? "setup" : "checks",
       error: `${what} ${run.status === "timed_out" ? "timed out" : "failed"}: ${command}`,

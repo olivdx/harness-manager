@@ -236,6 +236,8 @@ export interface RunDetail {
   branch: string;
   commitSha: string;
   dirty: boolean;
+  /** The branch or commit changed while it was queued or running: the result does not count. */
+  headMoved: boolean;
   mergeBase: string | null;
   /** JSON; core writes a DiffStat. */
   diffStat: unknown;

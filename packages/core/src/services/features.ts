@@ -33,6 +33,8 @@ function descriptionOf(text: string | undefined): string | null {
   return text?.trim() ? text : null;
 }
 
+const NOT_COUNTED = "The code changed while the verification ran, so the result was not counted. Verify again.";
+
 export class FeatureService {
   constructor(
     private readonly deps: HarnessDeps,
@@ -493,6 +495,7 @@ export class FeatureService {
       onFinished: (run) => this.applyVerifyResult(f.id, run),
     });
     const run = await this.runs.wait(runId, waitSec);
+    if (run.headMoved) warnings.push(NOT_COUNTED);
     return { run, feature: await this.deps.prisma.feature.findUniqueOrThrow({ where: { id: f.id } }), warnings };
   }
 
@@ -557,9 +560,11 @@ export class FeatureService {
   /**
    * Server-side promotion. Runs inside RunService's onFinished; never throws for expected conditions.
    * A result only counts when it belongs to the current claim: same command, branch and worktree, and
-   * queued after the claim (active) or after the pass it would supersede (passing).
+   * queued after the claim (active) or after the pass it would supersede (passing). It never counts,
+   * pass or fail, when the branch or commit changed meanwhile: nobody knows which code it judged.
    */
   async applyVerifyResult(featureId: string, run: VerificationRun): Promise<void> {
+    if (run.headMoved) return;
     const { prisma } = this.deps;
     const f = await prisma.feature.findUnique({ where: { id: featureId }, include: { passedRun: { select: { queuedAt: true } } } });
     if (!f) return;
