@@ -1,10 +1,11 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { HarnessError, isAllowedOrigin } from "@harness/core";
+import { HarnessError, isAllowedOrigin, withDbErrors } from "@harness/core";
 
 const ERROR_STATUS: Partial<Record<HarnessError["code"], number>> = {
   VALIDATION: 400,
   NOT_FOUND: 404,
   INVALID_STATE: 409,
+  MACHINE_REVOKED: 409,
   SOURCE_UNAVAILABLE: 502,
 };
 
@@ -39,6 +40,28 @@ export async function guardWrite(req: FastifyRequest, reply: FastifyReply): Prom
   if (req.method === "POST" && !contentTypeOf(req).startsWith("application/json")) {
     return reply.code(415).send({ error: "expected application/json" });
   }
+}
+
+/** Name, code and stack frames only: the message of an unexpected error may quote the submitted value. */
+function withoutMessage(err: unknown): Error {
+  const { name = "Error", code, stack } = (err ?? {}) as { name?: string; code?: unknown; stack?: string };
+  const title = typeof code === "string" ? `${name} ${code}` : name;
+  // Only the lines at the end: a message can have several lines.
+  const frames = /(?:\n\s+at [^\n]*)+$/.exec(stack ?? "")?.[0] ?? "";
+  const safe = new Error(title);
+  safe.stack = `${title} (message withheld)${frames}`;
+  return safe;
+}
+
+/**
+ * Error handler of scopes that handle secrets or keys. It runs before the app's error handler, which logs
+ * unexpected errors, and rethrows them without their message.
+ */
+export async function withholdMessage(err: unknown): Promise<never> {
+  const status = (err as { statusCode?: number } | null)?.statusCode;
+  if (typeof status === "number" && status >= 400 && status < 500) throw err;
+  const mapped = await withDbErrors(() => Promise.reject(err)).catch((x: unknown) => x);
+  throw mapped instanceof HarnessError ? mapped : withoutMessage(err);
 }
 
 /** Runs a route's work; a HarnessError with a status is sent, so check `reply.sent` before sending more. */

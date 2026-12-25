@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { HarnessError, isAllowedHost, withDbErrors, type Harness } from "@harness/core";
 import { registerGlobalRoutes } from "./routes/global.js";
+import { registerMachineRoutes } from "./routes/machines.js";
 import { registerRepoRoutes } from "./routes/repos.js";
 import { registerSecretRoutes } from "./routes/secrets.js";
 import { registerSkillRoutes } from "./routes/skills.js";
@@ -17,7 +18,7 @@ export interface BuildAppOptions {
   fastify?: FastifyServerOptions;
 }
 
-/** REST API over the harness. Read routes are GET; the only write routes are `/skills/*` and `/secrets`. */
+/** REST API over the harness. Read routes are GET; the only write routes are `/skills/*`, `/secrets` and `/machines`. */
 export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   // Fastify's logger stays off (no per-request lines); unexpected 500s are written to stderr below.
   const app = Fastify({ logger: false, ...opts.fastify });
@@ -47,5 +48,6 @@ export async function buildApp(harness: Harness, opts: BuildAppOptions = {}): Pr
   registerRepoRoutes(app, harness);
   await registerSkillRoutes(app, harness);
   await registerSecretRoutes(app, harness);
+  await registerMachineRoutes(app, harness);
   return app;
 }

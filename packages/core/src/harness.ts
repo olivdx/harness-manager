@@ -6,6 +6,7 @@ import { ContextService } from "./services/context.js";
 import { FeatureService } from "./services/features.js";
 import { KnowledgeService } from "./services/knowledge.js";
 import { nameLocalMachine } from "./services/local-machine.js";
+import { MachineService, keylessAllowedByEnv } from "./services/machines.js";
 import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
@@ -40,6 +41,8 @@ export interface Harness {
   skills: SkillService;
   /** Machine-wide encrypted secrets that agents can read. */
   secrets: SecretService;
+  /** The machines that may connect, their keys and their live connections. */
+  machines: MachineService;
   /**
    * Stops the verification runs this process is executing (kills their commands, marks them error,
    * releases their slots), waiting at most ~5 s. Call it on exit, before abandoning sessions and
@@ -65,6 +68,8 @@ export function createHarness(opts: {
   skillsDir?: string;
   /** The key secrets are encrypted with; defaults to HARNESS_SECRET_KEY_FILE or ~/.harness/secret.key. */
   secretKeyFile?: string;
+  /** Clients without a key may connect, as the local machine; defaults to HARNESS_ALLOW_KEYLESS, which only "0" turns off. */
+  allowKeyless?: boolean;
 }): Harness {
   const deps: HarnessDeps = {
     prisma: opts.prisma,
@@ -85,6 +90,7 @@ export function createHarness(opts: {
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
   const read = new ReadService(deps);
+  const machines = new MachineService(deps, opts.allowKeyless ?? keylessAllowedByEnv());
   const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine);
   return {
     prisma: opts.prisma,
@@ -102,6 +108,7 @@ export function createHarness(opts: {
     read,
     skills,
     secrets,
+    machines,
     shutdown: () => runs.shutdown(),
   };
 }

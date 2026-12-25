@@ -193,6 +193,13 @@ export const SecretPatchSchema = z.object({
 });
 export type SecretPatch = z.input<typeof SecretPatchSchema>;
 
+export const MachineNameSchema = z
+  .string()
+  .trim()
+  .min(1, "must not be empty")
+  .max(64, "must be at most 64 characters")
+  .regex(/^\P{Cc}*$/u, "must not contain control characters");
+
 /** Parses `value` with `schema`; a mismatch becomes HarnessError(VALIDATION) listing every issue. */
 export function parseInput<S extends z.ZodTypeAny>(schema: S, value: unknown, what: string): z.output<S> {
   const r = schema.safeParse(value);

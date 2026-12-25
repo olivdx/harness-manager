@@ -1,6 +1,6 @@
 # Harness Manager
 
-A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through the harness MCP server**, a host process that serves MCP over HTTP at `http://127.0.0.1:4000/mcp`. State lives in Postgres. An API and a dark live dashboard show what every agent is doing; the API writes only skills (`/skills`) and secrets (`/secrets`).
+A central harness for one developer on one machine. AI agents (Claude Code, Cursor) read and write all harness state **only through the harness MCP server**, a host process that serves MCP over HTTP at `http://127.0.0.1:4000/mcp`. State lives in Postgres. An API and a dark live dashboard show what every agent is doing; the API writes only skills (`/skills`), secrets (`/secrets`) and machines (`/machines`).
 
 Managed repos stay free of AI traces: no `AGENTS.md`, `CLAUDE.md`, plan files or `.harness/` directory, and no AI commit trailers (the handoff trace guard flags them).
 
@@ -210,7 +210,7 @@ A normal merge is detected by ancestry. A **squash merge is not detected**, so a
 
 ## Dashboard
 
-Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API is served by the host server at <http://127.0.0.1:4000>. Its routes are GET, except the ones that write `/skills` and `/secrets`.
+Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API is served by the host server at <http://127.0.0.1:4000>. Its routes are GET, except the ones that write `/skills`, `/secrets` and `/machines`.
 
 | Page | Shows |
 | --- | --- |

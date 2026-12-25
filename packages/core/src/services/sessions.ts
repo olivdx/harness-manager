@@ -4,6 +4,7 @@ import type { HarnessDeps } from "../harness.js";
 import type { Checkout } from "../machine/types.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { isPidAlive } from "./liveness.js";
+import { whileNotRevoked } from "./revocation.js";
 
 export interface CloseData {
   status: "clean" | "unclean";
@@ -42,17 +43,19 @@ export class SessionService {
     const previous = await this.previous(repo.id, info);
     try {
       const at = now();
-      const session = await prisma.session.create({
-        data: {
-          repoId: repo.id,
-          ...worktreeOf(info),
-          branch: info.branch ?? "HEAD",
-          startCommit: info.headSha,
-          pid,
-          lastSeenAt: at,
-          startedAt: at,
-        },
-      });
+      const session = await whileNotRevoked(prisma, info.machine.id, (tx) =>
+        tx.session.create({
+          data: {
+            repoId: repo.id,
+            ...worktreeOf(info),
+            branch: info.branch ?? "HEAD",
+            startCommit: info.headSha,
+            pid,
+            lastSeenAt: at,
+            startedAt: at,
+          },
+        }),
+      );
       return { session, reused: false, previous };
     } catch (e) {
       if (!isUniqueViolation(e, "worktreePath")) throw e;
