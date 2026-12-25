@@ -74,6 +74,38 @@ describe("RunService", () => {
     expect(run.dirty).toBe(true);
   }, 60_000);
 
+  describe("headMoved", () => {
+    const NOTE = "harness: the branch or commit changed while this ran, so the result does not count";
+    const runIn = async (command: string, prepare?: (git: GitFixture) => Promise<unknown>) => {
+      const { repo, git } = await newRepo();
+      await prepare?.(git);
+      return service().runToCompletion({
+        repo, sessionId: null, machine: testMachine, worktreePath: git.dir, kind: "check", command, timeoutSec: 30, exclusive: false,
+      });
+    };
+
+    it("is set, with a note after the command's own stderr, when the commit changed; the status stays", async () => {
+      const run = await runIn(`git commit -q --allow-empty -m x && node -e "process.stderr.write('oops'); process.exitCode = 3"`);
+      expect(run).toMatchObject({ status: "failed", exitCode: 3, headMoved: true, stderrTail: `oops\n${NOTE}` });
+    }, 60_000);
+
+    it("is set when only the branch changed", async () => {
+      const run = await runIn("git switch -q -c other");
+      expect(run).toMatchObject({ status: "passed", branch: "main", headMoved: true });
+      expect(run.stderrTail).toContain(NOTE);
+    }, 60_000);
+
+    it("is set when the branch and commit cannot be read any more", async () => {
+      const run = await runIn(`node -e "require('fs').renameSync('.git', 'gone')"`);
+      expect(run).toMatchObject({ status: "passed", headMoved: true, stderrTail: NOTE });
+    }, 60_000);
+
+    it("is not set on a detached HEAD that stayed where it was", async () => {
+      const run = await runIn(ok, (git) => git.git(["switch", "--detach"]));
+      expect(run).toMatchObject({ status: "passed", branch: "HEAD", headMoved: false, stderrTail: "" });
+    }, 60_000);
+  });
+
   it("wait returns running for a long command, later get returns passed", async () => {
     const { repo, git } = await newRepo();
     const svc = service();

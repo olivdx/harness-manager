@@ -21,6 +21,8 @@ export interface RunView {
   branch: string;
   commitSha: string;
   dirty: boolean;
+  /** The branch or commit changed while the run was queued or running: its result does not count. */
+  headMoved: boolean;
 }
 
 export interface StartRunRequest {
@@ -47,6 +49,7 @@ const SHUTDOWN_WAIT_MS = 5000;
 const MARK_ERROR_RETRY_MS = [0, 250, 1000];
 const EXITING = "harness process exiting";
 const WITHHELD = "harness: output withheld, secrets could not be loaded for masking";
+const HEAD_MOVED = "harness: the branch or commit changed while this ran, so the result does not count";
 const LOST = "harness: run lost by its own process (no execution in flight; the database connection was probably interrupted)";
 
 /**
@@ -77,7 +80,18 @@ function toView(r: VerificationRun): RunView {
     branch: r.branch,
     commitSha: r.commitSha,
     dirty: r.dirty,
+    headMoved: r.headMoved,
   };
+}
+
+/** True when the worktree is no longer on the run's branch and commit, or they cannot be read. */
+async function hasMoved(run: VerificationRun, ops: Machine["ops"]): Promise<boolean> {
+  try {
+    const [branch, commitSha] = await Promise.all([ops.currentBranch(run.cwd), ops.headOf(run.cwd)]);
+    return (branch ?? "HEAD") !== run.branch || commitSha !== run.commitSha;
+  } catch {
+    return true;
+  }
 }
 
 function appendNote(tail: string, note: string): string {
@@ -291,11 +305,12 @@ export class RunService {
         let before: SecretValue[] | null = [];
         /** The harness's own words: kept when the output is withheld. */
         let note = "";
+        let headMoved = false;
         if (signal.aborted) {
           status = "error";
           note = `harness: ${EXITING}`;
         } else {
-          await prisma.verificationRun.update({
+          const row = await prisma.verificationRun.update({
             where: { id: runId },
             data: { status: "running", startedAt: now() },
           });
@@ -310,6 +325,8 @@ export class RunService {
               note = `harness: ${EXITING}`;
             } else {
               status = res.timedOut ? "timed_out" : res.exitCode === 0 ? "passed" : "failed";
+              headMoved = await hasMoved(row, req.machine.ops);
+              if (headMoved) note = HEAD_MOVED;
             }
           } catch (e) {
             status = "error";
@@ -323,6 +340,7 @@ export class RunService {
             status,
             exitCode: res.exitCode ?? null,
             durationMs: res.durationMs ?? null,
+            headMoved,
             stdoutTail: stdout,
             stderrTail: note ? appendNote(stderr, note) : stderr,
             finishedAt: now(),

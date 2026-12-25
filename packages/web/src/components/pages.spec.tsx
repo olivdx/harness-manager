@@ -190,6 +190,7 @@ function run(over: Partial<RunDetail> = {}): RunDetail {
     branch: "feat/login",
     commitSha: "fedcba9876543210",
     dirty: true,
+    headMoved: false,
     mergeBase: null,
     diffStat: null,
     queuedAt: "2026-12-21T11:55:00.000Z",
@@ -216,6 +217,13 @@ describe("RunOutput", () => {
     expect(screen.getByText("feat/login")).toHaveClass("font-mono");
     expect(screen.getByText("fedcba9")).toHaveClass("font-mono");
     expect(screen.getByText("Dirty")).toBeInTheDocument();
+  });
+
+  it("says when the code changed during the run, and only then", () => {
+    const { rerender } = render(<RunOutput run={run({ headMoved: true })} />);
+    expect(screen.getByText("Code changed during the run")).toBeInTheDocument();
+    rerender(<RunOutput run={run({ headMoved: false })} />);
+    expect(screen.queryByText("Code changed during the run")).not.toBeInTheDocument();
   });
 
   it("marks a clean tree and an empty stream", () => {
