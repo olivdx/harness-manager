@@ -13,6 +13,7 @@ import {
   KeyRound,
   LayoutGrid,
   ListChecks,
+  Monitor,
   Scale,
   Settings,
   Store,
@@ -42,6 +43,7 @@ const GROUPS: Group[] = [
     items: [
       { label: "Overview", icon: LayoutGrid, path: "/" },
       { label: "Live", icon: Activity, path: "/live" },
+      { label: "Machines", icon: Monitor, path: "/machines" },
     ],
   },
   {

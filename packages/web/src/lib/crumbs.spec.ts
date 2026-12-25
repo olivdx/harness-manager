@@ -6,6 +6,7 @@ describe("pageCrumbs", () => {
     ["/", [{ label: "Overview" }]],
     ["/live", [{ label: "Live" }]],
     ["/secrets", [{ label: "Secrets" }]],
+    ["/machines", [{ label: "Machines" }]],
     ["/sessions/s1", [{ label: "Session" }, { label: "s1" }]],
     ["/runs/run-9", [{ label: "Run" }, { label: "run-9" }]],
     ["/repos/r1", []],

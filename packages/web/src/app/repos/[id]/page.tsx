@@ -3,6 +3,7 @@ import { Bot, ListChecks, Settings } from "lucide-react";
 import { features, live, repo, runStats } from "@/lib/api";
 import { countLiveAgents } from "@/lib/live";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { firstParam, type SearchParams } from "@/lib/params";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Button } from "@/components/ui/Button";
@@ -27,9 +28,9 @@ export default async function RepoPage({
   const filter = firstParam(sp.filter) === "merge" ? "merge" : "all";
   const days = firstParam(sp.days) === "30" ? 30 : 14;
 
-  const loaded = await load(Promise.all([repo(id), features(id), runStats(id, days), live(id)]));
+  const loaded = await load(Promise.all([repo(id), features(id), runStats(id, days), live(id), severalMachines()]));
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
-  const [detail, rows, stats, liveData] = loaded;
+  const [detail, rows, stats, liveData, showMachine] = loaded;
   if (!detail) notFound();
 
   const { queue } = detail;
@@ -73,7 +74,7 @@ export default async function RepoPage({
       </div>
 
       <RunsChart data={stats} days={days} />
-      <TasksTable rows={rows} q={q} filter={filter} now={Date.now()} />
+      <TasksTable rows={rows} q={q} filter={filter} now={Date.now()} showMachine={showMachine} />
     </div>
   );
 }

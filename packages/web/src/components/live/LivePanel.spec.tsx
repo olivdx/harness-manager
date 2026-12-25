@@ -14,6 +14,7 @@ function agent(over: Partial<LiveAgent> = {}): LiveAgent {
     repoName: "alpha",
     worktreePath: "D:/work/alpha-wt/login",
     machineName: "desk",
+    clients: [],
     branch: "feat/login",
     status: "working",
     claim: { key: "F01", behavior: "Login works with email and password", state: "active" },

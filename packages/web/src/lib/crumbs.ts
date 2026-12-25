@@ -36,6 +36,7 @@ export function pageCrumbs(pathname: string): Crumb[] {
   if (first === undefined) return [{ label: "Overview" }];
   if (first === "live" && second === undefined) return [{ label: "Live" }];
   if (first === "marketplace" && second === undefined) return [{ label: "Marketplace" }];
+  if (first === "machines" && second === undefined) return [{ label: "Machines" }];
   if (first === "secrets" && second === undefined) return [{ label: "Secrets" }];
   if (first === "sessions" && second !== undefined) return [{ label: "Session" }, { label: decode(second) }];
   if (first === "runs" && second !== undefined) return [{ label: "Run" }, { label: decode(second) }];

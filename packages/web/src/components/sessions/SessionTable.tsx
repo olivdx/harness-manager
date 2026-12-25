@@ -3,21 +3,25 @@ import type { Session } from "@/lib/api";
 import { folderName, relativeTime, shortSha } from "@/lib/format";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { MachineName } from "@/components/ui/MachineName";
 import { StatusPill } from "@/components/ui/StatusPill";
 
-function columns(now: number): Array<Column<Session>> {
+function columns(now: number, showMachine: boolean): Array<Column<Session>> {
   return [
     {
       key: "session",
       header: "Session",
       render: (s) => (
-        <Link
-          href={`/sessions/${encodeURIComponent(s.id)}`}
-          title={s.worktreePath}
-          className="block max-w-56 truncate font-medium text-fg transition-colors hover:text-accent"
-        >
-          {folderName(s.worktreePath)}
-        </Link>
+        <>
+          <Link
+            href={`/sessions/${encodeURIComponent(s.id)}`}
+            title={s.worktreePath}
+            className="inline-block max-w-56 truncate align-bottom font-medium text-fg transition-colors hover:text-accent"
+          >
+            {folderName(s.worktreePath)}
+          </Link>
+          <MachineName name={s.machineName} show={showMachine} />
+        </>
       ),
     },
     {
@@ -70,12 +74,21 @@ function columns(now: number): Array<Column<Session>> {
 /**
  * A repo's sessions, newest first: SESSION (worktree folder, linking to the session), BRANCH,
  * STATUS (+ "Forced" when closed with force), STARTED, ENDED (or last seen while open) and
- * COMMITS (start → end, 7-char SHAs). `now` (ms) dates the relative times.
+ * COMMITS (start → end, 7-char SHAs). `now` (ms) dates the relative times; `showMachine` adds
+ * the machine to each worktree.
  */
-export function SessionTable({ rows, now = Date.now() }: { rows: Session[]; now?: number }) {
+export function SessionTable({
+  rows,
+  now = Date.now(),
+  showMachine = false,
+}: {
+  rows: Session[];
+  now?: number;
+  showMachine?: boolean;
+}) {
   return (
     <Card className="p-2.5">
-      <DataTable columns={columns(now)} rows={rows} rowKey={(s) => s.id} empty="No sessions yet" />
+      <DataTable columns={columns(now, showMachine)} rows={rows} rowKey={(s) => s.id} empty="No sessions yet" />
     </Card>
   );
 }

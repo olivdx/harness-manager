@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import { pillFor } from "@/lib/pill";
 import { DocBody } from "@/components/docs/DocBody";
 import { Flag } from "@/components/ui/Flag";
+import { MachineName } from "@/components/ui/MachineName";
 import { MonoLabel } from "@/components/ui/MonoLabel";
 import { StatusPill } from "@/components/ui/StatusPill";
 
@@ -31,15 +32,17 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 
 /**
  * Details for one task, using the FeatureRow the page already loaded.
- * Closes on Escape, the close button, or a backdrop click.
+ * `showMachine` adds the machine to the claimed worktree. Closes on Escape, the close button, or a backdrop click.
  */
 export function TaskDetailModal({
   row,
   now = Date.now(),
+  showMachine = false,
   onClose,
 }: {
   row: FeatureRow;
   now?: number;
+  showMachine?: boolean;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -137,7 +140,12 @@ export function TaskDetailModal({
             <Section label="Claim">
               <div className="flex flex-col gap-1">
                 {row.claimBranch ? <span className="font-mono text-[12.5px]">{row.claimBranch}</span> : null}
-                {row.claimWorktree ? <span className="break-all font-mono text-[12.5px] text-fg/80">{row.claimWorktree}</span> : null}
+                {row.claimWorktree ? (
+                  <span className="break-all font-mono text-[12.5px] text-fg/80">
+                    {row.claimWorktree}
+                    <MachineName name={row.machineName} show={showMachine} />
+                  </span>
+                ) : null}
               </div>
             </Section>
           ) : null}

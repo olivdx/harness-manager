@@ -22,6 +22,7 @@ const cases: Array<[PillKind, string, string, PillTone]> = [
   ["run", "failed", "Failed", "red"],
   ["run", "timed_out", "Timed out", "red"],
   ["run", "error", "Error", "red"],
+  ["machine", "connected", "Connected", "green"],
   ["repo", "ready", "Ready", "green"],
   ["repo", "initializing", "Initializing", "amber"],
 ];

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { listRepos, live } from "@/lib/api";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { AppShell } from "@/components/shell/AppShell";
 import { AutoRefresh } from "@/components/shell/AutoRefresh";
 import { RightPanel } from "@/components/shell/RightPanel";
@@ -15,15 +16,15 @@ export const dynamic = "force-dynamic";
  * to the page.
  */
 export default async function GlobalLayout({ children }: { children: ReactNode }) {
-  const loaded = await load(Promise.all([listRepos(), live()]), { notFoundOn404: false });
-  const [repos, liveData] = isApiProblem(loaded) ? [[], null] : loaded;
+  const loaded = await load(Promise.all([listRepos(), live(), severalMachines()]), { notFoundOn404: false });
+  const [repos, liveData, showMachine] = isApiProblem(loaded) ? [[], null, false] : loaded;
 
   return (
     <>
       <AppShell
         repos={repos}
         breadcrumb={[]}
-        right={liveData ? <LivePanel data={liveData} /> : <RightPanel header="Live">{null}</RightPanel>}
+        right={liveData ? <LivePanel data={liveData} showMachine={showMachine} /> : <RightPanel header="Live">{null}</RightPanel>}
       >
         {children}
       </AppShell>

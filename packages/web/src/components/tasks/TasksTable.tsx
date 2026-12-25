@@ -121,17 +121,20 @@ function columns(now: number, onOpen: (row: FeatureRow) => void): Array<Column<F
  * `q` keeps rows whose key or behavior contains it (any case); `filter: "merge"` keeps passing
  * tasks. The header's All / Ready to merge buttons set `?filter=` and keep the other params.
  * `now` (ms) dates the relative times; pass the server's clock so hydration renders the same text.
+ * `showMachine` names the machine in a task's details.
  */
 export function TasksTable({
   rows,
   q = "",
   filter = "all",
   now = Date.now(),
+  showMachine = false,
 }: {
   rows: FeatureRow[];
   q?: string;
   filter?: TaskFilter;
   now?: number;
+  showMachine?: boolean;
 }) {
   const pathname = usePathname();
   const params = useSearchParams();
@@ -180,7 +183,7 @@ export function TasksTable({
       <div className="px-2.5 pb-2.5">
         <DataTable columns={columns(now, setSelected)} rows={visible} rowKey={(r) => r.id} empty={empty} />
       </div>
-      {selected ? <TaskDetailModal row={selected} now={now} onClose={() => setSelected(null)} /> : null}
+      {selected ? <TaskDetailModal row={selected} now={now} showMachine={showMachine} onClose={() => setSelected(null)} /> : null}
     </Card>
   );
 }

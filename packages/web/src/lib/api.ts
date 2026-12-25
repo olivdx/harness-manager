@@ -58,12 +58,20 @@ export interface RepoDetail extends RepoSummary {
   updatedAt: IsoDate;
 }
 
+/** What an AI client calls itself. Only a label the client chose: show it as text, never as an identity. */
+export interface ClientInfo {
+  name: string;
+  version: string;
+}
+
 export interface LiveAgent {
   sessionId: string | null;
   repoId: string;
   repoName: string;
   worktreePath: string;
   machineName: string | null;
+  /** The clients connected to its session, each once; [] on a `paused` or `orphaned` row. */
+  clients: ClientInfo[];
   branch: string | null;
   status: LiveStatus;
   claim: { key: string; behavior: string; state: FeatureState } | null;
@@ -486,3 +494,37 @@ export interface SecretView {
 }
 
 export const secrets = () => get<SecretView[]>("/secrets");
+
+/** One open connection of a client. */
+export interface MachineConnection {
+  id: string;
+  /** null when the client sent no name. */
+  client: ClientInfo | null;
+  connectedAt: IsoDate;
+  lastSeenAt: IsoDate;
+  /** The open sessions it works in; empty before it opened a repo. */
+  worktrees: Array<{ repoName: string; worktreePath: string }>;
+}
+
+/** A machine as GET /machines returns it: never its key. */
+export interface MachineView {
+  id: string;
+  name: string;
+  hasKey: boolean;
+  createdAt: IsoDate;
+  lastSeenAt: IsoDate | null;
+  revokedAt: IsoDate | null;
+  connected: boolean;
+  /** Oldest first. */
+  connections: MachineConnection[];
+  /** Tasks claimed from this machine and not merged yet. */
+  holding: Array<{ repo: string; key: string; state: FeatureState }>;
+}
+
+/** The only answer that carries a key: the one to the request that issued it. */
+export interface IssuedMachineKey {
+  machine: MachineView;
+  key: string;
+}
+
+export const machines = () => get<MachineView[]>("/machines");

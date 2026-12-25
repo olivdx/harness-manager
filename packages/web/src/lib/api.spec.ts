@@ -174,6 +174,7 @@ describe("api client", () => {
     ["sessions", (a: ApiModule) => a.sessions("r1"), "/repos/r1/sessions"],
     ["session", (a: ApiModule) => a.session("s1"), "/sessions/s1"],
     ["run", (a: ApiModule) => a.run("u1"), "/runs/u1"],
+    ["machines", (a: ApiModule) => a.machines(), "/machines"],
     ["featureTimeline", (a: ApiModule) => a.featureTimeline("f1"), "/features/f1/timeline"],
   ])("%s requests %s", async (_name, call, path) => {
     const api = await loadApi("http://api.test");

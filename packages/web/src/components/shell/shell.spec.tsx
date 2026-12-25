@@ -97,6 +97,16 @@ describe("SidebarNav", () => {
   });
 });
 
+describe("SidebarNav: Machines", () => {
+  it("links to the page without an active repo, and marks it as current", () => {
+    at("/machines");
+    render(<SidebarNav />);
+    const link = screen.getByRole("link", { name: "Machines" });
+    expect(link).toHaveAttribute("href", "/machines");
+    expect(link).toHaveAttribute("aria-current", "page");
+  });
+});
+
 describe("RepoSwitcher", () => {
   const repos = [
     { id: "r1", name: "alpha" },

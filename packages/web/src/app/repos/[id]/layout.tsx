@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { listRepos, live } from "@/lib/api";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { AppShell } from "@/components/shell/AppShell";
 import { AutoRefresh } from "@/components/shell/AutoRefresh";
 import { RightPanel } from "@/components/shell/RightPanel";
@@ -16,8 +17,8 @@ export const dynamic = "force-dynamic";
  */
 export default async function RepoLayout({ children, params }: { children: ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const loaded = await load(Promise.all([listRepos(), live(id)]));
-  const [repos, liveData] = isApiProblem(loaded) ? [[], null] : loaded;
+  const loaded = await load(Promise.all([listRepos(), live(id), severalMachines()]));
+  const [repos, liveData, showMachine] = isApiProblem(loaded) ? [[], null, false] : loaded;
   const name = repos.find((r) => r.id === id)?.name ?? id;
 
   return (
@@ -29,7 +30,7 @@ export default async function RepoLayout({ children, params }: { children: React
           { label: "Repos", href: "/" },
           { label: name, href: `/repos/${encodeURIComponent(id)}` },
         ]}
-        right={liveData ? <LivePanel data={liveData} /> : <RightPanel header="Live">{null}</RightPanel>}
+        right={liveData ? <LivePanel data={liveData} showMachine={showMachine} /> : <RightPanel header="Live">{null}</RightPanel>}
       >
         {children}
       </AppShell>
