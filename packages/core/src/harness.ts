@@ -89,8 +89,8 @@ export function createHarness(opts: {
   const features = new FeatureService(deps, runs, repos);
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
-  const read = new ReadService(deps);
   const machines = new MachineService(deps, opts.allowKeyless ?? keylessAllowedByEnv());
+  const read = new ReadService(deps, machines);
   const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine);
   return {
     prisma: opts.prisma,

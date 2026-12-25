@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HarnessError } from "../errors.js";
 import type { Repo, VerificationRun } from "../generated/prisma/client.js";
 import { createHarness, type HarnessDeps } from "../harness.js";
+import type { Machine } from "../machine/index.js";
 import { createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { RunService } from "./runs.js";
 
@@ -103,6 +104,66 @@ describe("RunService", () => {
     it("is not set on a detached HEAD that stayed where it was", async () => {
       const run = await runIn(ok, (git) => git.git(["switch", "--detach"]));
       expect(run).toMatchObject({ status: "passed", branch: "HEAD", headMoved: false, stderrTail: "" });
+    }, 60_000);
+  });
+
+  describe("when the connection to its machine closes", () => {
+    const LOST = "harness: the connection to laptop was lost";
+    const runOn = async (ops: Partial<Machine["ops"]>, opts: { max?: number; command?: string } = {}) => {
+      const { repo, git } = await newRepo();
+      const connection = new AbortController();
+      const machine: Machine = {
+        ...testMachine,
+        name: "laptop",
+        maxParallelRuns: opts.max ?? 2,
+        closed: connection.signal,
+        ops: { ...testMachine.ops, ...ops },
+      };
+      const svc = service();
+      const start = () =>
+        svc.start({
+          repo, sessionId: null, machine, worktreePath: git.dir, kind: "check",
+          command: opts.command ?? ok, timeoutSec: 30, exclusive: false,
+        });
+      return { svc, connection, start };
+    };
+    const row = (id: string) => db.prisma.verificationRun.findUniqueOrThrow({ where: { id } });
+
+    it("a running and a queued run end as error", async () => {
+      const { svc, connection, start } = await runOn({}, { command: `node -e "setTimeout(()=>{},30000)"` });
+      const [running, queued] = [await start(), await start()];
+      await vi.waitFor(async () => expect([(await svc.get(running)).status, (await svc.get(queued)).status].sort()).toEqual(["queued", "running"]), 10_000);
+      connection.abort();
+      await svc.wait(running, 10);
+      await svc.wait(queued, 10);
+      for (const id of [running, queued]) expect(await row(id)).toMatchObject({ status: "error", stderrTail: LOST });
+    }, 60_000);
+
+    it("a run started on a closed connection ends as error", async () => {
+      const { svc, connection, start } = await runOn({});
+      connection.abort();
+      const id = await start();
+      await svc.wait(id, 10);
+      expect(await row(id)).toMatchObject({ status: "error", stderrTail: LOST });
+    }, 60_000);
+
+    it("a command that passed does not count when the machine is lost before the commit is read again", async () => {
+      let done = false;
+      const { svc, connection, start } = await runOn({
+        exec: async (req, signal) => {
+          const r = await testMachine.ops.exec(req, signal);
+          done = true;
+          return r;
+        },
+        headOf: async (cwd) => {
+          if (!done) return testMachine.ops.headOf(cwd);
+          connection.abort();
+          throw new Error("gone");
+        },
+      });
+      const id = await start();
+      await svc.wait(id, 10);
+      expect(await row(id)).toMatchObject({ status: "error", headMoved: false, stderrTail: LOST });
     }, 60_000);
   });
 

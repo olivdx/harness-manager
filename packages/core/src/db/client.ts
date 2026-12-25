@@ -18,19 +18,19 @@ export function splitDatabaseUrl(url: string): { connectionString: string; schem
   return { connectionString: parsed.toString(), schema };
 }
 
-function createClient(url: string): PrismaClient {
+function createClient(url: string, maxConnections?: number): PrismaClient {
   const { connectionString, schema } = splitDatabaseUrl(url);
   // The adapter's `schema` only qualifies Prisma's generated SQL; search_path makes raw SQL resolve there too.
-  const config: pg.PoolConfig = { connectionString };
+  const config: pg.PoolConfig = { connectionString, ...(maxConnections ? { max: maxConnections } : {}) };
   if (schema) config.options = `-c search_path=${schema}`;
   const adapter = new PrismaPg(config, schema ? { schema } : undefined);
   return new PrismaClient({ adapter });
 }
 
-/** Lazy singleton when no URL is given; an explicit URL always builds a fresh client (tests). */
-export function getPrisma(databaseUrl?: string): PrismaClient {
+/** Lazy singleton when no URL is given; an explicit URL always builds a fresh client. `maxConnections`: pg's default is 10. */
+export function getPrisma(databaseUrl?: string, maxConnections?: number): PrismaClient {
   if (databaseUrl) {
-    return createClient(databaseUrl);
+    return createClient(databaseUrl, maxConnections);
   }
   if (!client) {
     client = createClient(process.env.HARNESS_DATABASE_URL ?? DEFAULT_DATABASE_URL);

@@ -2,7 +2,10 @@
   "name": "@harness/mcp",
   "version": "0.0.0",
   "type": "module",
-  "exports": { ".": "./src/lib.ts" },
+  "exports": {
+    ".": "./src/lib.ts",
+    "./testing": "./src/testing/fake-plug.ts"
+  },
   "bin": { "harness-mcp": "dist/harness-mcp.mjs" },
   "files": ["dist"],
   "scripts": {

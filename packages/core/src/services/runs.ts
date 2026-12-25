@@ -94,6 +94,10 @@ async function hasMoved(run: VerificationRun, ops: Machine["ops"]): Promise<bool
   }
 }
 
+function connectionLost(machine: Machine): string {
+  return `the connection to ${machine.name} was lost`;
+}
+
 function appendNote(tail: string, note: string): string {
   return tail ? `${tail}\n${note}` : note;
 }
@@ -144,10 +148,16 @@ export class RunService {
     } finally {
       pendingStarts--;
     }
+    // Aborted with the reason that the run's row then shows.
     const abort = new AbortController();
-    if (this.shuttingDown) abort.abort();
+    if (this.shuttingDown) abort.abort(EXITING);
     this.aborts.set(id, abort);
+    const { closed } = req.machine;
+    const onClosed = () => abort.abort(connectionLost(req.machine));
+    closed.addEventListener("abort", onClosed);
+    if (closed.aborted) onClosed();
     const p = this.execute(id, req, abort.signal).finally(() => {
+      closed.removeEventListener("abort", onClosed);
       this.inflight.delete(id);
       this.aborts.delete(id);
       PROCESS_IN_FLIGHT.delete(id);
@@ -226,7 +236,7 @@ export class RunService {
   async shutdown(timeoutMs = SHUTDOWN_WAIT_MS): Promise<void> {
     this.shuttingDown = true;
     const ids = [...this.inflight.keys()];
-    for (const a of this.aborts.values()) a.abort();
+    for (const a of this.aborts.values()) a.abort(EXITING);
     const t = sleep(timeoutMs);
     try {
       await Promise.race([Promise.allSettled([...this.inflight.values()]), t.promise]);
@@ -310,7 +320,7 @@ export class RunService {
         let headMoved = false;
         if (signal.aborted) {
           status = "error";
-          note = `harness: ${EXITING}`;
+          note = `harness: ${signal.reason}`;
         } else {
           const row = await prisma.verificationRun.update({
             where: { id: runId },
@@ -324,15 +334,21 @@ export class RunService {
             );
             if (res.aborted) {
               status = "error";
-              note = `harness: ${EXITING}`;
+              note = `harness: ${signal.reason}`;
             } else {
               status = res.timedOut ? "timed_out" : res.exitCode === 0 ? "passed" : "failed";
               headMoved = await hasMoved(row, req.machine.ops);
-              if (headMoved) note = HEAD_MOVED;
+              if (req.machine.closed.aborted) {
+                // Nobody could say whether the code moved: not a result, and not a move either.
+                status = "error";
+                headMoved = false;
+                note = `harness: ${connectionLost(req.machine)}`;
+              } else if (headMoved) note = HEAD_MOVED;
             }
           } catch (e) {
             status = "error";
-            failure = e instanceof Error ? e.message : String(e);
+            if (signal.aborted) note = `harness: ${signal.reason}`;
+            else failure = e instanceof Error ? e.message : String(e);
           }
         }
         const [stdout = "", stderr = ""] = await this.masked([res.stdoutTail ?? "", failure || (res.stderrTail ?? "")], before);
@@ -349,7 +365,7 @@ export class RunService {
           },
         });
       } catch (e) {
-        final = await this.markError(runId, signal.aborted ? EXITING : e);
+        final = await this.markError(runId, signal.aborted ? signal.reason : e);
       } finally {
         if (slot) await slot.release().catch(() => undefined);
       }

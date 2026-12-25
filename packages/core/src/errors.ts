@@ -20,7 +20,8 @@ export type ErrorCode =
   | "DB_UNAVAILABLE"
   | "VALIDATION"
   | "SOURCE_UNAVAILABLE"
-  | "MACHINE_REVOKED";
+  | "MACHINE_REVOKED"
+  | "MACHINE_DISCONNECTED";
 
 export interface HarnessErrorInit {
   code: ErrorCode;

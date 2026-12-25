@@ -121,6 +121,7 @@ describe("create", () => {
       lastSeenAt: null,
       revokedAt: null,
       connected: false,
+      connections: [],
       holding: [],
     });
     const stored = await row(machine.id);
@@ -214,6 +215,56 @@ describe("connections", () => {
     second();
     expect((await find(machine.id))?.connected).toBe(false);
     expect(h.machines.connected()).toEqual([]);
+  });
+
+  it("lists each connection with its client and the open sessions it has touched", async () => {
+    const { machine } = await h.machines.create("laptop");
+    const repo = await makeRepo();
+    const [open, ended] = [await makeSession(repo, machine.id, "w1"), await makeSession(repo, machine.id, "w2")];
+    await db.prisma.session.update({ where: { id: ended.id }, data: { status: "clean" } });
+    const seenAt = new Date(at.getTime() + 5000);
+    const cursor = { name: "cursor", version: "3.1" };
+    const first = h.machines.connect(machineOf(machine), () => {}, {
+      keyed: true,
+      client: cursor,
+      lastSeenAt: () => seenAt,
+      sessions: () => [open.id, ended.id],
+    });
+    const second = h.machines.connect(machineOf(machine), () => {}, { keyed: true });
+    const connections = (await find(machine.id))?.connections;
+    expect(connections).toEqual([
+      { id: expect.any(String), client: cursor, connectedAt: at, lastSeenAt: seenAt, worktrees: [{ repoName: "r", worktreePath: "w1" }] },
+      { id: expect.any(String), client: null, connectedAt: at, lastSeenAt: at, worktrees: [] },
+    ]);
+    expect(connections?.[0]?.id).not.toBe(connections?.[1]?.id);
+    first();
+    second();
+    expect((await find(machine.id))?.connections).toEqual([]);
+  });
+
+  it("names the clients of a session once each, without those that sent no name", () => {
+    const client = (name: string, version = "1") => ({ name, version });
+    const disconnect = [client("a"), client("b"), client("a"), client("a", "2"), client(" \n"), null].map((c) =>
+      h.machines.connect(machineOf({ id: "local", name: "x" }), () => {}, { keyed: false, client: c, sessions: () => ["s1"] }),
+    );
+    expect(h.machines.clientsOf("s1")).toEqual([client("a"), client("b"), client("a", "2")]);
+    expect(h.machines.clientsOf("s2")).toEqual([]);
+    for (const d of disconnect) d();
+    expect(h.machines.clientsOf("s1")).toEqual([]);
+  });
+
+  it.each([
+    [{ name: `  Claude\n\u0000 Code\u009b ${"x".repeat(500)}`, version: "\t2.1\r\n" }, { name: `Claude Code ${"x".repeat(52)}`, version: "2.1" }],
+    [{ name: "\u202ecursor\u2028", version: "" }, { name: "cursor", version: "" }],
+    [{ name: "😀".repeat(70), version: "1" }, { name: "😀".repeat(64), version: "1" }],
+  ])("cleans the client's name and version", (sent, shown) => {
+    const disconnect = h.machines.connect(machineOf({ id: "local", name: "x" }), () => {}, {
+      keyed: false,
+      client: sent,
+      sessions: () => ["s1"],
+    });
+    expect(h.machines.clientsOf("s1")).toEqual([shown]);
+    disconnect();
   });
 
   it.each(["reissueKey", "revoke"] as const)("%s closes only that machine's, with a reason", async (action) => {

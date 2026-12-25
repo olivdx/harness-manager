@@ -26,6 +26,20 @@ describe("harness session ownership", () => {
     expect(o.touch("C", "z")).toBe(true);
   });
 
+  it("a harness session stays while another live MCP session has touched it, whoever was last", () => {
+    const o = createOwnership();
+    o.open("A");
+    o.open("B");
+    o.touch("A", "x");
+    o.touch("B", "x");
+    o.touch("A", "x");
+    expect(o.touchedBy("A")).toEqual(["x"]);
+    expect(o.end("A")).toEqual([]);
+    expect(o.touchedBy("A")).toEqual([]);
+    expect(o.touch("A", "x")).toBe(false);
+    expect(o.end("B")).toEqual(["x"]);
+  });
+
   it("a late touch never abandons a session that a live MCP session owns", () => {
     const o = createOwnership();
     o.open("A");
