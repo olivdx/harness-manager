@@ -74,9 +74,9 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-function spawnServer(databaseUrl: string, port: number): Spawned {
+function spawnServer(databaseUrl: string, port: number, extra: Record<string, string> = {}): Spawned {
   const child = spawn(process.execPath, [BUNDLE], {
-    env: { ...process.env, HARNESS_DATABASE_URL: databaseUrl, HARNESS_SERVER_PORT: String(port) },
+    env: { ...process.env, HARNESS_DATABASE_URL: databaseUrl, HARNESS_SERVER_PORT: String(port), ...extra },
     // The IPC channel lets the test ask for the graceful shutdown on Windows, where SIGTERM cannot be caught.
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
@@ -144,6 +144,14 @@ describe("built harness-server bundle", () => {
     expect(await requestShutdown(s)).toEqual({ code: 0, signal: null });
     expect((await db.prisma.session.findUniqueOrThrow({ where: { id: sessionId } })).status).toBe("abandoned");
     expect(s.stderr()).not.toContain("fatal");
+  }, 90_000);
+
+  it("HARNESS_ALLOW_KEYLESS=0: refuses a client without a key, and still answers /health", async () => {
+    const s = spawnServer(db.url, await freePort(), { HARNESS_ALLOW_KEYLESS: "0" });
+    await waitListening(s);
+    await expect(connect(s.port)).rejects.toThrow("Machines page");
+    expect(await health(s.port)).toEqual({ ok: true, db: true });
+    expect(await requestShutdown(s)).toEqual({ code: 0, signal: null });
   }, 90_000);
 
   it("starts with the database down: /health reports db:false and tools answer a database ERROR", async () => {
