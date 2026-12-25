@@ -1,6 +1,6 @@
-// harness-mcp.exe for Windows: the plug's bundle and Node in one file, in a folder on the user's PATH, so
-// that a client's configuration needs no path. A global pnpm or npm install would create a .cmd file, which
-// clients that start programs without a shell cannot run. scripts/plug.ts runs this.
+// harness-mcp.exe for Windows: the plug's bundle and Node in one file, so that a client's configuration needs
+// no path. It goes to ~/.local/bin, the usual folder for a user's own programs: often it is on the PATH already,
+// and then clients find it without a restart. scripts/plug.ts runs this.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,36 +25,25 @@ export interface PlugCommandDeps {
   error(message: string): void;
 }
 
-/** Reads the PATH as it is stored: the usual ways to change it write %VAR% entries back expanded. */
-function pathScript(dir: string, change: string[]): string {
+/**
+ * Adds `dir` to the user's PATH unless it is there. Reads the value as it is stored: the usual ways to change
+ * it write %VAR% entries back expanded.
+ */
+export function addToPathScript(dir: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
     `$dir = '${sq(dir)}'`,
     "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)",
-    "$kind = 'ExpandString'",
-    "if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }",
     "$old = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')",
-    "function Test-Ours($entry) { [Environment]::ExpandEnvironmentVariables($entry).Trim().TrimEnd('\\') -eq $dir }",
-    "$entries = @($old -split ';')",
-    "$ours = @($entries | Where-Object { Test-Ours $_ })",
-    ...change,
-    "if ($new -cne $old) {",
+    "$ours = @($old -split ';' | Where-Object { [Environment]::ExpandEnvironmentVariables($_).Trim().TrimEnd('\\') -eq $dir })",
+    "if ($ours.Count -eq 0) {",
+    "  $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }",
+    "  $new = if ($old.Trim(';') -eq '') { $dir } else { $old.TrimEnd(';') + ';' + $dir }",
     "  $key.SetValue('Path', $new, $kind)",
     // Removing a variable that does not exist changes nothing, but tells running programs to read the environment again.
     "  [Environment]::SetEnvironmentVariable('HARNESS_PATH_CHANGED', $null, 'User')",
     "}",
   ].join("\n");
-}
-
-export function addToPathScript(dir: string): string {
-  return pathScript(dir, [
-    "$new = $old",
-    "if ($ours.Count -eq 0) { $new = if ($old.Trim(';') -eq '') { $dir } else { $old.TrimEnd(';') + ';' + $dir } }",
-  ]);
-}
-
-export function removeFromPathScript(dir: string): string {
-  return pathScript(dir, ["$new = $old", "if ($ours.Count -gt 0) { $new = @($entries | Where-Object { -not (Test-Ours $_) }) -join ';' }"]);
 }
 
 const configuration = JSON.stringify(
@@ -128,20 +117,17 @@ async function install(d: PlugCommandDeps, bin: string): Promise<number> {
     d.error(`could not add ${bin} to your PATH: add it yourself, or use the full path of ${EXE} as "command"`);
     return 1;
   }
-  d.log(`${bin} is on your PATH. Close Claude Code, Cursor and their terminals completely and open them again to use it.`);
+  d.log(`${bin} is on your PATH. If a client does not find harness-mcp, sign out of Windows and in again.`);
   d.log(`Configuration for Claude Code (~/.claude.json) and Cursor (~/.cursor/mcp.json):\n${configuration}`);
   return 0;
 }
 
-async function uninstall(d: PlugCommandDeps, bin: string): Promise<number> {
+/** Leaves the folder on the PATH: other programs use it too. */
+function uninstall(d: PlugCommandDeps, bin: string): number {
   const exe = path.join(bin, EXE);
   if (existsSync(exe)) renameSync(exe, path.join(bin, `harness-mcp.${process.pid}.old.exe`));
   removeLeftovers(bin);
-  if ((await d.runPowerShell(removeFromPathScript(bin))) !== 0) {
-    d.error(`could not remove ${bin} from your PATH`);
-    return 1;
-  }
-  d.log(`removed ${exe} and its PATH entry`);
+  d.log(`removed ${exe}`);
   return 0;
 }
 
@@ -150,6 +136,6 @@ export async function runPlugCommand(cmd: "install" | "uninstall", d: PlugComman
     d.error(`plug:${cmd} is Windows-only; configure the client with "command": "node" and "args": ["${d.bundlePath}"] instead`);
     return 1;
   }
-  const bin = path.join(d.home, ".harness", "bin");
+  const bin = path.join(d.home, ".local", "bin");
   return cmd === "install" ? install(d, bin) : uninstall(d, bin);
 }

@@ -102,9 +102,9 @@ The page shows the key **once**, with a configuration to copy. The centre stores
 pnpm plug:install
 ```
 
-This builds `harness-mcp.exe` (about 100 MB, because it contains Node), puts it in `~/.harness/bin` and adds that folder to your user PATH. It needs Node 26 or newer to build. Run it again to update: clients can stay open, and use the new version after a restart. `pnpm plug:uninstall` removes the file and the PATH entry.
+This builds `harness-mcp.exe` (about 100 MB, because it contains Node), puts it in `~/.local/bin` and adds that folder to your user PATH if it is not there. It needs Node 26 or newer to build. Run it again to update: clients can stay open, and use the new version after a restart. `pnpm plug:uninstall` removes the file; the folder and its PATH entry stay, because other programs use them.
 
-The first time, close the client completely, with every terminal it runs in, and open it again: a running program keeps its old PATH.
+If the folder was not on your PATH before, sign out of Windows and in again. Restarting only the client is not always enough: Windows can start it from a process that still has the old PATH.
 
 ### 3. Configure the client
 
@@ -128,7 +128,7 @@ Both clients use the same entry. Put it under the top-level `mcpServers` of:
 
 - If there is already a `harness` entry, **replace it**; do not add a second one.
 - **Without the `.exe`** (macOS, Linux, or an older Node): use `"command": "node"` and `"args": ["<ABSOLUTE PATH>/packages/plug/dist/harness-mcp.mjs"]`. Write the path with forward slashes, also on Windows. If the client cannot find `node`, use its full path (for example `C:/Program Files/nodejs/node.exe`).
-- Do not use `npx`, `pnpm exec` or a global pnpm install: on Windows these are `.cmd` shims, which fail with `Connection closed`.
+- Do not start it through `npx` or `pnpm exec`.
 - Never put the key in a file that git tracks.
 
 Then restart the client. The Machines page lists it as connected.
@@ -335,7 +335,7 @@ Packages: `packages/core` (domain logic), `packages/mcp` (MCP tools and prompts,
 | `pnpm server:install` says "Access is denied" | Run it from an elevated terminal. |
 | The dashboard cannot load, or Docker commands fail | Docker Desktop is not started. Start it, then `docker compose up -d`. The server itself does not need Docker, but Postgres does. |
 | Server still uses an old toolchain, PATH or `.env` | Run `pnpm server:restart`. |
-| The client shows `Connection closed` or cannot start `harness` | `harness-mcp` could not start, or it exited because `HARNESS_KEY` is missing or `HARNESS_CENTRE_URL` is not an address (its message is in the client's MCP log). If `harness-mcp` is not found, run `pnpm plug:install`, then close the client and its terminals completely and open them again. Never use `pnpm exec` or `npx`. |
+| The client shows `Connection closed` or cannot start `harness` | `harness-mcp` could not start, or it exited because `HARNESS_KEY` is missing or `HARNESS_CENTRE_URL` is not an address (its message is in the client's MCP log). If `harness-mcp` is not found, run `pnpm plug:install`, then sign out of Windows and in again if the client still does not find it. |
 | `this machine key is unknown, replaced or revoked` | Put the machine's current key in this client's configuration, or issue a **New key** on the Machines page, then restart the client. |
 | `this centre only accepts clients with a machine key` | The client has no key and `HARNESS_ALLOW_KEYLESS=0` is set. [Configure `harness-mcp`](#connect-your-ai-client). |
 | `This harness-mcp speaks protocol …` | The plug and the centre are of different versions. Run `pnpm build` and `pnpm plug:install` in an up-to-date checkout, `pnpm server:restart`, then restart the client. |

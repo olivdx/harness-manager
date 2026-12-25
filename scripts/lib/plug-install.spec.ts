@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addToPathScript, removeFromPathScript, runPlugCommand, type PlugCommandDeps } from "./plug-install.js";
+import { addToPathScript, runPlugCommand, type PlugCommandDeps } from "./plug-install.js";
 
 const MISSING_KEY = "harness-mcp: HARNESS_KEY is not set. Issue a key …";
 
@@ -11,7 +11,7 @@ let bin: string;
 let exe: string;
 beforeEach(() => {
   home = mkdtempSync(path.join(os.tmpdir(), "hm-plug-install-"));
-  bin = path.join(home, ".harness", "bin");
+  bin = path.join(home, ".local", "bin");
   exe = path.join(bin, "harness-mcp.exe");
 });
 afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
@@ -120,14 +120,13 @@ describe("plug:install", () => {
 });
 
 describe("plug:uninstall", () => {
-  it("removes the exe and the PATH entry, and leaves the rest of ~/.harness", async () => {
+  it("removes the exe, and leaves the folder's other programs and its PATH entry", async () => {
     installed("old");
-    writeFileSync(path.join(home, ".harness", "secret.key"), "k");
+    writeFileSync(path.join(bin, "other.exe"), "keep");
     const { d } = deps();
     expect(await runPlugCommand("uninstall", d)).toBe(0);
-    expect(existsSync(exe)).toBe(false);
-    expect(readFileSync(path.join(home, ".harness", "secret.key"), "utf8")).toBe("k");
-    expect(d.runPowerShell.mock.calls).toEqual([[removeFromPathScript(bin)]]);
+    expect(readdirSync(bin)).toEqual(["other.exe"]);
+    expect(d.runPowerShell).not.toHaveBeenCalled();
   });
 
   it("does nothing harmful when it was never installed", async () => {
@@ -135,10 +134,10 @@ describe("plug:uninstall", () => {
   });
 });
 
-describe("the PATH scripts", () => {
-  it.each([addToPathScript, removeFromPathScript])("keep %%VAR%% entries and the value's kind, and quote the folder", (script) => {
-    const s = script("C:\\Users\\O'Neil\\.harness\\bin");
-    expect(s).toContain("'C:\\Users\\O''Neil\\.harness\\bin'");
+describe("the PATH script", () => {
+  it("keeps %VAR% entries and the value's kind, and quotes the folder", () => {
+    const s = addToPathScript("C:\\Users\\O'Neil\\.local\\bin");
+    expect(s).toContain("'C:\\Users\\O''Neil\\.local\\bin'");
     expect(s).toContain("DoNotExpandEnvironmentNames");
     expect(s).toContain("GetValueKind");
   });
