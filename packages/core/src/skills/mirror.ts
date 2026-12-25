@@ -31,6 +31,9 @@ function checkSegment(seg: string): void {
   if (!seg || seg === "." || seg === ".." || /[\\/]/.test(seg)) throw badPath(JSON.stringify(seg));
 }
 
+/** Recorded instead of a tree SHA while a folder is being removed. */
+const REMOVING = "removing";
+
 const RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1000, 1000];
 
@@ -105,6 +108,9 @@ export class SkillMirror {
   }
 
   async remove(source: string, skill: string): Promise<void> {
+    // A removal can stop half way (a file in use): the folder must then not pass for a complete copy, yet stay
+    // in trees() so that it is removed later.
+    if (await this.treeOf(source, skill)) await fs.writeFile(this.markerFor(source, skill), REMOVING);
     await fs.rm(this.dirFor(source, skill), { recursive: true, force: true, maxRetries: 5 });
     await fs.rm(this.markerFor(source, skill), { force: true });
   }
