@@ -2,6 +2,7 @@ import net from "node:net";
 import { createHarness, type Harness, type MachineView } from "@harness/core";
 import type { TestDb } from "@harness/core/testing";
 import { startServer, type StartedServer } from "@harness/server/testing";
+import { assertTemporary } from "./isolation.js";
 
 export interface TestCentre {
   /** The same after a restart. */
@@ -19,6 +20,7 @@ export async function startCentre(db: TestDb): Promise<TestCentre> {
   let harness!: Harness;
   let url = "";
   const start = async () => {
+    assertTemporary(process.env.HARNESS_SKILLS_DIR); // of the centre's own machine
     harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
     server = await startServer({ harness, port: url === "" ? 0 : Number(new URL(url).port) });
     url = server.url;

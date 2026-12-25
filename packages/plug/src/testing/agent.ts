@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { assertTemporary } from "./isolation.js";
 import { startPlug, type Plug, type Timing } from "../proxy.js";
 
 export interface Agent {
@@ -27,6 +28,7 @@ export async function connectAgent(o: {
   roots?: string[];
   timing?: Partial<Timing>;
 }): Promise<Agent> {
+  assertTemporary(o.home);
   const log: string[] = [];
   const changes: string[] = [];
   const [agentSide, plugSide] = InMemoryTransport.createLinkedPair();

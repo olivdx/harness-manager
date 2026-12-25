@@ -5,12 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { HARNESS_TOOL_NAMES } from "@harness/core";
+import { HARNESS_TOOL_NAMES, localOps } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
-import { connectFakePlug } from "@harness/mcp/testing";
+import { connectFakePlug, type FakePlug } from "@harness/mcp/testing";
 import { connectAgent, type Agent } from "./testing/agent.js";
 import { startCentre, relayTo, type Relay, type TestCentre } from "./testing/centre.js";
 import { LONG, LONG_SCRIPT, isGone, longPids, until } from "./testing/commands.js";
+import { assertTemporary } from "./testing/isolation.js";
 
 let db: TestDb;
 let f: GitFixture;
@@ -53,6 +54,12 @@ async function agent(o: Partial<Parameters<typeof connectAgent>[0]> = {}): Promi
   closers.push(() => a.plug.close());
   return a;
 }
+/** A client of the centre without the plug under test in between. */
+function connectDirectly(): Promise<FakePlug> {
+  const skillsDir = path.join(home, "skills");
+  assertTemporary(skillsDir);
+  return connectFakePlug({ url: `${centre.url}/mcp`, key: machine.key, ops: localOps({ skillsDir }) });
+}
 async function relay(): Promise<Relay> {
   const r = await relayTo(centre.url);
   closers.push(() => r.die().catch(() => {}));
@@ -74,7 +81,7 @@ const HASTY = { start: 300, call: 300 };
 
 describe("while connected", () => {
   it("shows the agent exactly what the centre has", async () => {
-    const direct = await connectFakePlug({ url: `${centre.url}/mcp`, key: machine.key });
+    const direct = await connectDirectly();
     closers.push(() => direct.close());
     const { client } = await agent();
     expect(client.getInstructions()).toBe(direct.client.getInstructions());
@@ -86,7 +93,7 @@ describe("while connected", () => {
   });
 
   it("passes prompts, tool errors and protocol errors through unchanged", async () => {
-    const direct = await connectFakePlug({ url: `${centre.url}/mcp`, key: machine.key });
+    const direct = await connectDirectly();
     closers.push(() => direct.close());
     const { client } = await agent();
     const { prompts } = await client.listPrompts();

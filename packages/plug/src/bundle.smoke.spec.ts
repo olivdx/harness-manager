@@ -6,11 +6,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { HARNESS_TOOL_NAMES } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
 import { startCentre, type TestCentre } from "./testing/centre.js";
 import { LONG, LONG_SCRIPT, isGone, longPids, until } from "./testing/commands.js";
+import { assertIsolated } from "./testing/isolation.js";
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The smoke test builds its own copy and never touches dist, the bundle the user's clients run.
@@ -59,6 +60,8 @@ const environment = (extra: Record<string, string> = {}): Record<string, string>
   PATH: process.env.PATH ?? "",
   HOME: folder,
   USERPROFILE: folder,
+  HOMEDRIVE: path.parse(folder).root.replace(/[\\/]+$/, ""),
+  HOMEPATH: folder.slice(path.parse(folder).root.length - 1),
   ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
   ...extra,
 });
@@ -69,11 +72,13 @@ interface Running {
   call(name: string, args: Record<string, unknown>): Promise<any>;
 }
 async function connect(nodeArgs: string[] = []): Promise<Running> {
+  const env = environment();
+  assertIsolated({ ...getDefaultEnvironment(), ...env }); // what the SDK starts it with
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [...nodeArgs, "harness-mcp.mjs"],
     cwd: folder,
-    env: environment(),
+    env,
     stderr: "pipe",
   });
   let err = "";
@@ -101,6 +106,7 @@ async function task(name: string, verification: string): Promise<string> {
 
 /** Runs the bundle with `input` on stdin until it exits by itself. */
 async function runOnce(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  assertIsolated(env);
   const child = spawn(process.execPath, ["harness-mcp.mjs"], { cwd: folder, env, windowsHide: true });
   let stdout = "";
   let stderr = "";
