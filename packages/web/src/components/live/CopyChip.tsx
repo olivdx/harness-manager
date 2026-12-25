@@ -7,10 +7,10 @@ import { cn } from "@/lib/cn";
 type Result = "copied" | "failed" | null;
 
 /**
- * A chip that copies `text` to the clipboard and says "Copied" for a moment. Where the
+ * A chip that copies `text` to the clipboard (`label` is what it shows, by default the text itself) and says "Copied" for a moment. Where the
  * clipboard is unavailable (no permission, or a non-secure origin) it says so instead of throwing.
  */
-export function CopyChip({ text }: { text: string }) {
+export function CopyChip({ text, label }: { text: string; label?: string }) {
   const [result, setResult] = useState<Result>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -32,15 +32,15 @@ export function CopyChip({ text }: { text: string }) {
       <button
         type="button"
         onClick={copy}
-        title={`Copy “${text}”`}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 font-mono text-[12px] text-fg/90 transition-colors hover:bg-panel-2 [&_svg]:size-3.5 [&_svg]:shrink-0"
+        title={label ? undefined : `Copy “${text}”`}
+        className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-panel px-2.5 font-mono text-[12px] text-fg/90 transition-colors hover:bg-panel-2 [&_svg]:size-3.5 [&_svg]:shrink-0"
       >
         {result === "copied" ? (
           <Check aria-hidden className="text-green" strokeWidth={2} />
         ) : (
           <Copy aria-hidden className="text-muted" strokeWidth={1.75} />
         )}
-        {text}
+        {label ?? text}
       </button>
       <span
         role="status"

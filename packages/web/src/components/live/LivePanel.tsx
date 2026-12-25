@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { Bot, GitBranch, Terminal } from "lucide-react";
+import { Bot, GitBranch, Plug, Terminal } from "lucide-react";
 import type { LiveAgent, LiveData, LiveRun } from "@/lib/api";
+import { clientNames, clientWithVersion } from "@/lib/clients";
 import { duration, folderName, relativeTime } from "@/lib/format";
 import { RightPanel } from "@/components/shell/RightPanel";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { MachineName } from "@/components/ui/MachineName";
 import { MonoLabel } from "@/components/ui/MonoLabel";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { CopyChip } from "./CopyChip";
@@ -23,16 +25,25 @@ function Section({ label, count, children }: { label: string; count: number; chi
   );
 }
 
-function AgentRow({ agent }: { agent: LiveAgent }) {
-  const { claim, lastEvent } = agent;
+function AgentRow({ agent, showMachine }: { agent: LiveAgent; showMachine: boolean }) {
+  const { claim, clients, lastEvent } = agent;
   return (
     <li className="flex flex-col gap-1.5 border-t border-border px-5 py-3.5">
       <div className="flex items-center justify-between gap-3">
         <span className="truncate text-[13px] font-medium text-fg" title={agent.worktreePath}>
           {folderName(agent.worktreePath)}
+          <MachineName name={agent.machineName} show={showMachine} />
         </span>
         <StatusPill kind="live" value={agent.status} />
       </div>
+      {clients.length > 0 ? (
+        <div className="flex min-w-0 items-center gap-1.5 text-muted">
+          <Plug aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="truncate text-[12px]" title={clients.map(clientWithVersion).join(", ")}>
+            {clientNames(clients)}
+          </span>
+        </div>
+      ) : null}
       {agent.branch ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted">
           <GitBranch aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -71,7 +82,7 @@ function AgentRow({ agent }: { agent: LiveAgent }) {
   );
 }
 
-function RunRow({ run }: { run: LiveRun }) {
+function RunRow({ run, showMachine }: { run: LiveRun; showMachine: boolean }) {
   return (
     <li className="flex items-center gap-3 border-t border-border px-5 py-3">
       <Terminal aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
@@ -81,6 +92,7 @@ function RunRow({ run }: { run: LiveRun }) {
         </p>
         <p className="truncate text-[11.5px] text-muted">
           {run.featureKey ?? run.kind} · {folderName(run.worktreePath)}
+          <MachineName name={run.machineName} show={showMachine} />
         </p>
       </div>
       <span className="shrink-0 font-mono text-[12px] tabular-nums text-muted">
@@ -92,17 +104,22 @@ function RunRow({ run }: { run: LiveRun }) {
 
 /**
  * The shell's right column: agents with an open session or an active claim (worktree folder,
- * branch, claimed task, live pill, last event — or the pause note of a paused claim) and the
+ * clients, branch, claimed task, live pill, last event — or the pause note of a paused claim) and the
  * checks queued or running. With no agents it offers the harness prompts as copy chips.
+ * `showMachine` adds the machine to each worktree.
  */
-export function LivePanel({ data }: { data: LiveData }) {
+export function LivePanel({ data, showMachine = false }: { data: LiveData; showMachine?: boolean }) {
   const { agents, runs } = data;
   return (
     <RightPanel header="Live">
       {agents.length > 0 ? (
         <Section label="Agents" count={agents.length}>
           {agents.map((a) => (
-            <AgentRow key={a.sessionId ?? `claim:${a.repoId}:${a.worktreePath}`} agent={a} />
+            <AgentRow
+              key={a.sessionId ?? `claim:${a.repoId}:${a.machineName}:${a.worktreePath}`}
+              agent={a}
+              showMachine={showMachine}
+            />
           ))}
         </Section>
       ) : (
@@ -118,7 +135,7 @@ export function LivePanel({ data }: { data: LiveData }) {
       {runs.length > 0 ? (
         <Section label="Running" count={runs.length}>
           {runs.map((r) => (
-            <RunRow key={r.id} run={r} />
+            <RunRow key={r.id} run={r} showMachine={showMachine} />
           ))}
         </Section>
       ) : null}
