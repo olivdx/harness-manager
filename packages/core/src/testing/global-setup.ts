@@ -11,6 +11,8 @@ import { testBaseUrl } from "./test-db.js";
 export default async function setup(): Promise<void> {
   process.env.HARNESS_SECRET_KEY_FILE = path.join(os.tmpdir(), `hm-test-no-key-${process.pid}`, "secret.key");
   process.env.HARNESS_SKILLS_DIR = path.join(os.tmpdir(), `hm-test-skills-${process.pid}`);
+  // Empty counts as unset, and keeps the value in the checkout's .env (loaded by test-db) out of the tests.
+  process.env.HARNESS_ALLOW_KEYLESS = "";
   const admin = new URL(testBaseUrl());
   const dbName = decodeURIComponent(admin.pathname.slice(1));
   const hostPort = admin.host;

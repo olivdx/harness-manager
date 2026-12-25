@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHarness, HARNESS_TOOL_NAMES } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
+import { connectFakePlug } from "@harness/mcp/testing";
 import { HarnessServerError, startServer, type StartedServer } from "./server.js";
 
 let db: TestDb;
@@ -23,6 +24,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   // Every client, server and blocker a test started is closed, also when the test failed half way.
   for (const c of clients.splice(0)) await c.close().catch(() => {});
   for (const s of servers.splice(0)) await s.close();
@@ -231,5 +233,52 @@ describe("startServer", () => {
     await closing;
     expect(late.statusCode).toBe(503);
     expect(late.headers["mcp-session-id"]).toBeUndefined();
+  });
+});
+
+describe("HARNESS_ALLOW_KEYLESS", () => {
+  const post = (s: StartedServer, headers: Record<string, string> = {}) =>
+    raw(`${s.url}/mcp`, "POST", { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, INIT_BODY);
+
+  /** For the machine the centre runs on: the repo has no remote, so no other machine has it. */
+  async function newKey(s: StartedServer): Promise<string> {
+    const res = await raw(`${s.url}/machines/local/key`, "POST", { "content-type": "application/json" }, {});
+    expect(res.status, res.body).toBe(200);
+    return (JSON.parse(res.body) as { key: string }).key;
+  }
+
+  it("0: refuses a client without a key and says where to get one", async () => {
+    vi.stubEnv("HARNESS_ALLOW_KEYLESS", "0");
+    const s = await start();
+    const res = await post(s);
+    expect(res.status).toBe(401);
+    expect(res.headers["mcp-session-id"]).toBeUndefined();
+    expect(JSON.parse(res.body).error.message).toContain("Machines page");
+    await expect(connect(s.url)).rejects.toThrow("Machines page");
+  });
+
+  it("0: a plug with a key works, and the dashboard's API needs none", async () => {
+    vi.stubEnv("HARNESS_ALLOW_KEYLESS", "0");
+    const s = await start();
+    const key = await newKey(s);
+    const plug = await connectFakePlug({ url: `${s.url}/mcp`, key });
+    clients.push(plug.client);
+    const { session } = await plug.call("harness_get_context", { repoRoot: await f.worktree("server/keyed") });
+    expect(await statusOf(session.id)).toBe("open");
+
+    for (const route of ["/health", "/repos", "/live", "/machines"]) {
+      expect((await raw(s.url + route, "GET", {})).status, route).toBe(200);
+    }
+  });
+
+  it("unset: a client without a key works as the local machine, next to one with a key", async () => {
+    vi.stubEnv("HARNESS_ALLOW_KEYLESS", undefined);
+    const s = await start();
+    const { client } = await connect(s.url);
+    const id = await openSession(client, await f.worktree("server/keyless"));
+    expect((await db.prisma.session.findUniqueOrThrow({ where: { id } })).machineId).toBe("local");
+    const plug = await connectFakePlug({ url: `${s.url}/mcp`, key: await newKey(s) });
+    clients.push(plug.client);
+    expect((await plug.client.listTools()).tools).toHaveLength(HARNESS_TOOL_NAMES.length);
   });
 });
