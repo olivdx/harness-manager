@@ -189,6 +189,34 @@ describe("while connected", () => {
   });
 });
 
+describe("the skills on this machine", () => {
+  it("lose one that the centre no longer has when the plug connects, and gain one when it is loaded", async () => {
+    const skillsDir = path.join(home, ".harness", "skills");
+    const body = "---\nname: kept\ndescription: d\n---\n# Kept\n";
+    const file = { path: "SKILL.md", content: Buffer.from(body), size: body.length, isText: true };
+    await localOps({ skillsDir }).writeSkill("kit", "gone", [{ path: "SKILL.md", contentBase64: "" }], "tree0");
+    await db.prisma.skillSource.create({
+      data: {
+        name: "kit",
+        url: "https://github.com/acme/kit",
+        owner: "acme",
+        repo: "kit",
+        ref: "main",
+        path: "skills",
+        skills: {
+          create: { key: "kit:kept", dir: "kept", name: "kept", description: "d", body, commitSha: "c1", treeSha: "tree1", files: { create: file } },
+        },
+      },
+    });
+    const a = await agent();
+    await until(async () => !(await readdir(path.join(skillsDir, "kit")).catch((): string[] => [])).includes("gone"));
+    const { baseDir } = await a.ok("harness_get_skill", { name: "kit:kept" });
+    expect(baseDir).toBe(path.join(skillsDir, "kit", "kept"));
+    expect(await readFile(path.join(baseDir, "SKILL.md"), "utf8")).toBe(body);
+    expect(await localOps({ skillsDir }).skillTrees()).toEqual({ "kit:kept": "tree1" });
+  });
+});
+
 describe("when the agent closes", () => {
   it("stops its commands and leaves the centre at once", async () => {
     const m = await addMachine();
