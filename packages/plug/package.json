@@ -1,0 +1,20 @@
+{
+  "name": "@harness/plug",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": { "harness-mcp": "dist/harness-mcp.mjs" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@harness/core": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@harness/mcp": "workspace:*",
+    "@harness/server": "workspace:*",
+    "tsup": "^8.3.5"
+  }
+}

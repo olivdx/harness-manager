@@ -24,7 +24,7 @@ describe("invokeTool hardening", () => {
     const r = await invokeTool(def(async () => { throw new Error("kaboom"); }, "boom_tool"), "boom_tool", {}, baseCtx());
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toContain(
-      "FIX: retry; if it persists check the harness server log (logs/harness-server.log) or, for the stdio fallback, the client's MCP output",
+      "FIX: retry; if it persists check the harness server log (logs/harness-server.log)",
     );
     const logged = spy.mock.calls.flat().join(" ");
     expect(logged).toContain("boom_tool");

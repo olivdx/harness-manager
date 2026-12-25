@@ -2,6 +2,9 @@
   "name": "@harness/server",
   "version": "0.0.0",
   "type": "module",
+  "exports": {
+    "./testing": "./src/server.ts"
+  },
   "bin": { "harness-server": "dist/harness-server.mjs" },
   "files": ["dist"],
   "scripts": {

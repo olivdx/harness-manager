@@ -6,7 +6,7 @@ import { DEFAULT_DATABASE_URL, defaultMaxParallelRuns, normalizePath } from "@ha
 /**
  * The harness-manager checkout, derived from this module's own location:
  * three directories above the module's directory
- * (`<install>/packages/mcp/dist/harness-mcp.mjs` or `<install>/packages/mcp/src/index.ts`).
+ * (e.g. `<install>/packages/server/dist/harness-server.mjs`).
  */
 export function resolveInstallDir(moduleUrl: string): string {
   const file = fileURLToPath(moduleUrl);
