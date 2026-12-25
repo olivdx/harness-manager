@@ -10,19 +10,8 @@ import {
 } from "../domain/scan.js";
 import { assertMeaningfulVerification } from "../domain/rules.js";
 import type { Repo, Session } from "../generated/prisma/client.js";
-import { GitCommandError } from "../git/git.js";
-import {
-  addedLines,
-  commitMessages,
-  headOf,
-  isDirty,
-  isAncestor,
-  mergeBase,
-  resolveMain,
-  trackedFiles,
-  type WorktreeInfo,
-} from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
+import type { Checkout, MachineOps } from "../machine/types.js";
 import { lastLines } from "../runner/exec.js";
 import { DebugPatternSchema, TraceGuardSchema, type CheckCommand, type HandoffInput } from "../schemas/index.js";
 import { recordEvent } from "./events.js";
@@ -127,7 +116,7 @@ export class ChecksService {
 
   private async runCheck(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
     session: Session,
     kind: "check" | "setup",
     name: string,
@@ -138,6 +127,7 @@ export class ChecksService {
     const run = await this.runs.runToCompletion({
       repo,
       sessionId: session.id,
+      machine: info.machine,
       worktreePath: info.worktreePath,
       kind,
       command,
@@ -185,23 +175,19 @@ export class ChecksService {
    * intersection on (file, text), so lines that only arrived with main's commits drop out.
    */
   private async sessionAddedLines(
+    ops: MachineOps,
     cwd: string,
     startCommit: string,
     head: string,
     mainCommit: string | null,
   ): Promise<Array<{ file: string; text: string }>> {
-    const sinceStart = await addedLines(cwd, startCommit, head);
+    const sinceStart = await ops.addedLines(cwd, startCommit, head);
     if (mainCommit === null || sinceStart.length === 0) return sinceStart;
-    let base: string;
-    try {
-      base = await mergeBase(cwd, head, mainCommit);
-    } catch (e) {
-      if (e instanceof GitCommandError) return sinceStart; // unrelated histories: scan everything
-      throw e;
-    }
+    const base = await ops.mergeBase(cwd, head, mainCommit);
+    if (base === null) return sinceStart; // unrelated histories: scan everything
     const counts = new Map<string, number>();
     const keyOf = (l: { file: string; text: string }) => `${l.file}\x00${l.text}`;
-    for (const l of await addedLines(cwd, base, head)) counts.set(keyOf(l), (counts.get(keyOf(l)) ?? 0) + 1);
+    for (const l of await ops.addedLines(cwd, base, head)) counts.set(keyOf(l), (counts.get(keyOf(l)) ?? 0) + 1);
     return sinceStart.filter((l) => {
       const n = counts.get(keyOf(l)) ?? 0;
       if (n === 0) return false;
@@ -214,11 +200,17 @@ export class ChecksService {
    * Base for the squash recipe: merge-base(HEAD, main) when it descends from startCommit (main was merged or
    * rebased in during the session, so resetting to startCommit would swallow main's commits); else startCommit.
    */
-  private async squashBase(cwd: string, startCommit: string, head: string, mainCommit: string | null): Promise<string> {
+  private async squashBase(
+    ops: MachineOps,
+    cwd: string,
+    startCommit: string,
+    head: string,
+    mainCommit: string | null,
+  ): Promise<string> {
     if (mainCommit === null) return startCommit;
     try {
-      const base = await mergeBase(cwd, head, mainCommit);
-      if (base !== startCommit && (await isAncestor(cwd, startCommit, base))) return base;
+      const base = await ops.mergeBase(cwd, head, mainCommit);
+      if (base !== null && base !== startCommit && (await ops.isAncestor(cwd, startCommit, base))) return base;
     } catch {
       // unrelated histories or a vanished start commit: fall back to startCommit
     }
@@ -227,7 +219,7 @@ export class ChecksService {
 
   async readiness(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
     session: Session,
   ): Promise<{ ready: boolean; issues: Issue[]; runIds: string[] }> {
     const issues: Issue[] = [];
@@ -272,7 +264,7 @@ export class ChecksService {
     }
 
     // 4. clean tree
-    if (await isDirty(info.worktreePath)) {
+    if (await info.machine.ops.isDirty(info.worktreePath)) {
       issues.push(
         this.cleanTreeIssue(
           "Readiness is judged against a committed baseline.",
@@ -283,7 +275,7 @@ export class ChecksService {
 
     // 5. trace files
     const guard = parseTraceGuard(fresh.traceGuard);
-    const traced = findTraceFiles(await trackedFiles(info.worktreePath), guard.files);
+    const traced = findTraceFiles(await info.machine.ops.trackedFiles(info.worktreePath), guard.files);
     if (traced.length > 0) issues.push(this.traceFileIssue(traced));
 
     const ready = issues.length === 0;
@@ -295,7 +287,7 @@ export class ChecksService {
 
   async handoff(
     repo: Repo,
-    info: WorktreeInfo,
+    info: Checkout,
     session: Session,
     input: HandoffInput,
   ): Promise<{ clean: boolean; closed: boolean; issues: Issue[]; session: Session }> {
@@ -303,6 +295,7 @@ export class ChecksService {
     const issues: Issue[] = [];
     const runIds: string[] = [];
     const cwd = info.worktreePath;
+    const { ops } = info.machine;
     const fresh = (await prisma.repo.findUnique({ where: { id: repo.id } })) ?? repo;
 
     await this.features.refreshGitState(fresh, info, session.id);
@@ -311,7 +304,7 @@ export class ChecksService {
         (f) => f.claimWorktree === info.worktreePath && (f.state === "active" || f.state === "blocked" || f.state === "passing"),
       );
     let held = await heldTasks();
-    const head = await headOf(cwd);
+    const head = await ops.headOf(cwd);
 
     // 1. check commands
     if (held.length > 0 || head !== session.startCommit) {
@@ -324,7 +317,7 @@ export class ChecksService {
     }
 
     // 2. clean tree
-    if (await isDirty(cwd)) {
+    if (await ops.isDirty(cwd)) {
       issues.push(
         this.cleanTreeIssue(
           "A handoff must leave every change committed so the next session starts from a known state.",
@@ -365,12 +358,12 @@ export class ChecksService {
     // Spec §12.4: scan only this session's work. When main was merged into the branch (or the branch was
     // rebased onto it), startCommit..HEAD also holds main's commits; those are not this worker's.
     const main = await this.repos.mainBranch(fresh, info);
-    const mainCommit = info.branch === main ? null : await resolveMain(cwd, main);
+    const mainCommit = info.branch === main ? null : await ops.resolveMain(cwd, main);
 
     // 5. debug lines in the added diff
     const patterns = parseDebugPatterns(fresh.debugPatterns);
     try {
-      const hits = findDebugLines(await this.sessionAddedLines(cwd, session.startCommit, head, mainCommit), patterns);
+      const hits = findDebugLines(await this.sessionAddedLines(ops, cwd, session.startCommit, head, mainCommit), patterns);
       if (hits.length > 0) {
         issues.push({
           check: "debug",
@@ -390,10 +383,10 @@ export class ChecksService {
 
     // 6. trace files + trace commits
     const guard = parseTraceGuard(fresh.traceGuard);
-    const traced = findTraceFiles(await trackedFiles(cwd), guard.files);
+    const traced = findTraceFiles(await ops.trackedFiles(cwd), guard.files);
     if (traced.length > 0) issues.push(this.traceFileIssue(traced));
     try {
-      const commits = await commitMessages(cwd, session.startCommit, head, {
+      const commits = await ops.commitMessages(cwd, session.startCommit, head, {
         exclude: mainCommit ? [mainCommit] : [],
         // ^main already drops main's own merges, so with main resolved the worker's merge commits are scanned too.
         noMerges: mainCommit === null,
@@ -405,7 +398,7 @@ export class ChecksService {
           error: `${hits.length} commit message line(s) carry AI attribution: ${examples(hits.map((h) => `${h.sha.slice(0, 7)} ${oneLine(h.line)}`))}`,
           why: "Managed repos must contain no traces of AI, including commit attribution.",
           fix:
-            `Rewrite this session's commits without the attribution: run \`git reset --soft ${await this.squashBase(cwd, session.startCommit, head, mainCommit)}\`, ` +
+            `Rewrite this session's commits without the attribution: run \`git reset --soft ${await this.squashBase(ops, cwd, session.startCommit, head, mainCommit)}\`, ` +
             `then make one clean commit (\`git commit -m "<message>"\`) with no AI trailer, and hand off again.`,
         });
       }

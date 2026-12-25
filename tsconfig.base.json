@@ -17,6 +17,9 @@
       "@harness/core": [
         "packages/core/src/index.ts"
       ],
+      "@harness/core/machine": [
+        "packages/core/src/machine/index.ts"
+      ],
       "@harness/core/testing": [
         "packages/core/src/testing/index.ts"
       ],

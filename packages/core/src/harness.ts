@@ -1,5 +1,6 @@
 import os from "node:os";
 import type { PrismaClient } from "./generated/prisma/client.js";
+import { localMachine, type Machine } from "./machine/index.js";
 import { ChecksService } from "./services/checks.js";
 import { ContextService } from "./services/context.js";
 import { FeatureService } from "./services/features.js";
@@ -12,7 +13,6 @@ import { SessionService } from "./services/sessions.js";
 import { SkillService } from "./services/skills.js";
 import { SecretCipher, defaultSecretKeyFile } from "./secrets/cipher.js";
 import { GitSkillFetcher, type SkillFetcher } from "./skills/fetcher.js";
-import { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
 
 export interface HarnessDeps {
   prisma: PrismaClient;
@@ -24,6 +24,8 @@ export interface HarnessDeps {
 
 export interface Harness {
   prisma: PrismaClient;
+  /** The machine this process runs on. */
+  localMachine: Machine;
   repos: RepoService;
   sessions: SessionService;
   knowledge: KnowledgeService;
@@ -69,6 +71,7 @@ export function createHarness(opts: {
     maxParallelRuns: opts.maxParallelRuns ?? defaultMaxParallelRuns(),
     now: opts.now ?? (() => new Date()),
   };
+  const machine = localMachine({ maxParallelRuns: deps.maxParallelRuns, skillsDir: opts.skillsDir });
   const repos = new RepoService(deps);
   const sessions = new SessionService(deps);
   const knowledge = new KnowledgeService(deps);
@@ -78,13 +81,10 @@ export function createHarness(opts: {
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
   const read = new ReadService(deps);
-  const skills = new SkillService(
-    deps,
-    opts.skillFetcher ?? new GitSkillFetcher(),
-    new SkillMirror(opts.skillsDir ?? defaultSkillsDir()),
-  );
+  const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine);
   return {
     prisma: opts.prisma,
+    localMachine: machine,
     repos,
     sessions,
     knowledge,

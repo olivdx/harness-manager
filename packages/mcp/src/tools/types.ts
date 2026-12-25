@@ -1,8 +1,10 @@
 import type { z } from "zod";
-import type { Harness } from "@harness/core";
+import type { Harness, Machine } from "@harness/core";
 
 export interface ToolContext {
   harness: Harness;
+  /** The machine the calling client works on. */
+  machine: Machine;
   resolveRepoRoot(arg: string | undefined): Promise<string>;
   /** No-op when the request carries no progressToken. */
   reportProgress(message: string): Promise<void>;

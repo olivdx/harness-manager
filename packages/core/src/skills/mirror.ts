@@ -20,6 +20,13 @@ function badPath(what: string): HarnessError {
   });
 }
 
+/** The segments of a file's POSIX path inside a skill. */
+function fileSegments(file: string): string[] {
+  const parts = file.split("/");
+  if (parts.some((p) => !p || p === "." || p === ".." || p.includes("\\"))) throw badPath(file);
+  return parts;
+}
+
 function checkSegment(seg: string): void {
   if (!seg || seg === "." || seg === ".." || /[\\/]/.test(seg)) throw badPath(JSON.stringify(seg));
 }
@@ -54,6 +61,10 @@ export class SkillMirror {
     return path.join(this.root, source, skill);
   }
 
+  fileFor(source: string, skill: string, file: string): string {
+    return path.join(this.dirFor(source, skill), ...fileSegments(file));
+  }
+
   private markerFor(source: string, skill: string): string {
     checkSegment(source);
     checkSegment(skill);
@@ -69,9 +80,7 @@ export class SkillMirror {
     try {
       await fs.mkdir(tmp);
       for (const f of files) {
-        const parts = f.path.split("/");
-        if (parts.some((p) => !p || p === "." || p === ".." || p.includes("\\"))) throw badPath(f.path);
-        const target = path.join(tmp, ...parts);
+        const target = path.join(tmp, ...fileSegments(f.path));
         await fs.mkdir(path.dirname(target), { recursive: true });
         // A script with a shebang stays runnable on POSIX (the mode is ignored on Windows).
         const mode = f.content.subarray(0, 2).toString("latin1") === "#!" ? 0o755 : 0o644;
@@ -108,6 +117,22 @@ export class SkillMirror {
     } catch {
       return null;
     }
+  }
+
+  /** Every mirrored skill as "<source>:<skill>" with the tree SHA its folder was last written with. */
+  async trees(): Promise<Record<string, string>> {
+    const root = path.join(this.root, ".trees");
+    const names = (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
+    const out: Record<string, string> = {};
+    for (const source of await names(root)) {
+      const skills = await names(path.join(root, source));
+      const shas = await Promise.all(skills.map((skill) => this.treeOf(source, skill)));
+      skills.forEach((skill, i) => {
+        const sha = shas[i];
+        if (sha) out[`${source}:${skill}`] = sha;
+      });
+    }
+    return out;
   }
 
   async exists(source: string, skill: string): Promise<boolean> {

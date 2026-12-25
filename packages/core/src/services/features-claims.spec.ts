@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPrisma } from "../db/client.js";
 import { HarnessError } from "../errors.js";
 import type { PrismaClient, Repo, Session } from "../generated/prisma/client.js";
-import { inspectWorktree, type WorktreeInfo } from "../git/inspect.js";
 import type { HarnessDeps } from "../harness.js";
-import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "../testing/index.js";
+import type { Checkout } from "../machine/index.js";
+import { checkoutOf, createGitRepo, createTestDb, testMachine, type GitFixture, type TestDb } from "../testing/index.js";
 import { FeatureService } from "./features.js";
 import { RepoService } from "./repos.js";
 import { RunService } from "./runs.js";
@@ -28,23 +28,23 @@ interface Env {
   repo: Repo;
   features: FeatureService;
   /** Opens a session for a worktree (creating the worktree + branch when `branch` is given). */
-  wt(branch: string, dirName: string): Promise<{ info: WorktreeInfo; session: Session }>;
-  main(): Promise<{ info: WorktreeInfo; session: Session }>;
+  wt(branch: string, dirName: string): Promise<{ info: Checkout; session: Session }>;
+  main(): Promise<{ info: Checkout; session: Session }>;
 }
 
 async function setup(opts: { defaultBranch?: string; ready?: boolean } = {}): Promise<Env> {
   const git = await createGitRepo({ defaultBranch: opts.defaultBranch });
   fixtures.push(git);
   const s = services();
-  let repo = await s.repos.init(git.dir, { name: "r" } as never);
+  let repo = await s.repos.init(testMachine, git.dir, { name: "r" } as never);
   if (opts.ready ?? true) repo = await db.prisma.repo.update({ where: { id: repo.id }, data: { status: "ready" } });
-  const open = async (info: WorktreeInfo) => ({ info, session: (await s.sessions.openOrReuse(repo, info)).session });
+  const open = async (info: Checkout) => ({ info, session: (await s.sessions.openOrReuse(repo, info)).session });
   return {
     git,
     repo,
     features: s.features,
-    main: async () => open(await inspectWorktree(git.dir)),
-    wt: async (branch, dirName) => open(await inspectWorktree(await git.worktree(branch, dirName))),
+    main: async () => open(await checkoutOf(git.dir)),
+    wt: async (branch, dirName) => open(await checkoutOf(await git.worktree(branch, dirName))),
   };
 }
 
@@ -174,7 +174,7 @@ describe("FeatureService claim rules", () => {
     const { session } = await env.main();
     const dir = await env.git.worktree("feat/d", "wd");
     await env.git.git(["checkout", "--detach"], dir);
-    const info = await inspectWorktree(dir);
+    const info = await checkoutOf(dir);
     expect(info.branch).toBeNull();
     await feat(env, session, "F01");
     expect(await code(env.features.claim(env.repo, info, session))).toBe("DETACHED_HEAD");
@@ -239,7 +239,7 @@ describe("FeatureService claim rules", () => {
     expect((await err(env.features.claim(env.repo, m.info, m.session))).fix).toContain("git switch -c feat/<key>-<slug> master");
     const dir = await env.git.worktree("feat/d", "wd");
     await env.git.git(["checkout", "--detach"], dir);
-    const detached = await inspectWorktree(dir);
+    const detached = await checkoutOf(dir);
     expect((await err(env.features.claim(env.repo, detached, m.session, "F01"))).fix).toContain("git switch -c feat/F01-<slug> master");
   });
 });
@@ -375,7 +375,7 @@ describe("FeatureService guarded edits and index-level WIP", () => {
     await env.features.claim(env.repo, w.info, w.session, "F01");
     // Bypass claim()'s pre-check so the partial unique index itself rejects the write.
     const tryClaim = (env.features as unknown as {
-      tryClaim(f: typeof second, i: WorktreeInfo, b: string, at: Date): Promise<unknown>;
+      tryClaim(f: typeof second, i: Checkout, b: string, at: Date): Promise<unknown>;
     }).tryClaim.bind(env.features);
     expect(await code(tryClaim(second, w.info, "feat/a", new Date()))).toBe("WIP_LIMIT");
     const row = await db.prisma.feature.findFirstOrThrow({ where: { repoId: env.repo.id, key: "F02" } });

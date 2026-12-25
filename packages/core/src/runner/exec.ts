@@ -34,6 +34,8 @@ export interface ExecOptions {
   timeoutSec: number;
   /** Aborting tree-kills the command; the result then has `aborted: true` (and `timedOut: false`). */
   signal?: AbortSignal;
+  /** The command's environment; defaults to this process's. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ExecResult {
@@ -71,7 +73,7 @@ export function execCommand(opts: ExecOptions): Promise<ExecResult> {
       shell: opts.shell ?? true,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: process.env,
+      env: opts.env ?? process.env,
     });
 
     const cleanup = () => {

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createHarness, HARNESS_TOOL_NAMES, type Harness } from "@harness/core";
+import { createHarness, HARNESS_TOOL_NAMES, type Harness, type Machine } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
 import { createMcpHttpHandler, type McpHttpHandler, type McpHttpOptions } from "./http.js";
 
@@ -21,7 +21,7 @@ beforeAll(async () => {
   db = await createTestDb();
   harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
   f = await createGitRepo();
-  await harness.repos.init(f.dir, { name: "http", hardConstraints: [], checkCommands: [] });
+  await harness.repos.init(harness.localMachine, f.dir, { name: "http", hardConstraints: [], checkCommands: [] });
 });
 
 afterEach(async () => {
@@ -224,8 +224,8 @@ describe("MCP over Streamable HTTP", () => {
     const gated: Harness = {
       ...harness,
       context: {
-        getContext: async (root: string) => {
-          const r = await harness.context.getContext(root);
+        getContext: async (machine: Machine, root: string) => {
+          const r = await harness.context.getContext(machine, root);
           if (r.managed) opened = r.session.id;
           inside();
           await gate;

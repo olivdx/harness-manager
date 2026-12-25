@@ -36,7 +36,7 @@ beforeAll(async () => {
     skillsDir,
     skillFetcher: new GitSkillFetcher({ remoteUrl: () => pathToFileURL(remote.dir).href }),
   });
-  ctx = { harness, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
+  ctx = { harness, machine: harness.localMachine, resolveRepoRoot: async (a) => a!, reportProgress: async () => {} };
   const src = await harness.skills.addSource({ url: "https://github.com/acme/kit" });
   await harness.skills.install({ sourceId: src.id, dir: "alpha", catalogCommit: src.catalogCommit! });
 }, 120_000);
