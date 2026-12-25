@@ -123,21 +123,17 @@ const bearer = (key: string, protocol = "1") => ({ authorization: `Bearer ${key}
 const LIST = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 
 describeMachineOps("remote", async () => {
-  const database = await createTestDb();
-  const h = createHarness({ prisma: database.prisma, databaseUrl: database.url });
-  const { url } = await start({}, h);
+  const { url } = await start();
   const own = closers.splice(0); // open for the whole suite, not for one test
-  const { machine, key } = await h.machines.create("contract");
+  const m = await addMachine();
   const skills = await createGitRepo();
-  const p = await connectFakePlug({ url, key, ops: localOps({ skillsDir: path.join(path.dirname(skills.dir), "skills") }) });
+  const p = await connectFakePlug({ url, key: m.key, ops: localOps({ skillsDir: path.join(path.dirname(skills.dir), "skills") }) });
   return {
-    ops: h.machines.connected().find((m) => m.id === machine.id)!.ops,
+    ops: machineOf(m.id).ops,
     close: async () => {
       await p.close();
-      for (const c of own) await c();
+      for (const close of own) await close();
       await skills.dispose();
-      await h.shutdown();
-      await database.dispose();
     },
   };
 });
