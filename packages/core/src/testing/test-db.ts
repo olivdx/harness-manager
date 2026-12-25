@@ -14,6 +14,9 @@ export interface TestDb {
   dispose(): Promise<void>;
 }
 
+/** Per test file: the files run at the same time share the 100 connections of one Postgres. */
+const MAX_CONNECTIONS = 6;
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const PRISMA_CLI = path.join(REPO_ROOT, "node_modules/prisma/build/index.js");
 
@@ -71,7 +74,7 @@ export async function createTestDb(): Promise<TestDb> {
   base.searchParams.set("schema", schema);
   const url = base.toString();
   await migrateDeploy(url);
-  const prisma = getPrisma(url);
+  const prisma = getPrisma(url, MAX_CONNECTIONS);
   return {
     prisma,
     url,
