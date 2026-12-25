@@ -180,7 +180,7 @@ describe("while connected", () => {
     vi.stubEnv("HARNESS_KEY", machine.key);
     try {
       const a = await agent();
-      const { wt, key } = await claimed(a, `node -e "console.log('key='+process.env.HARNESS_KEY)"`);
+      const { wt, key } = await claimed(a, `node -e "process.stdout.write('key='+process.env.HARNESS_KEY)"`);
       await a.ok("harness_verify_feature", { repoRoot: wt, key, waitSec: 30 });
       expect((await lastRun()).stdoutTail.trim()).toBe("key=undefined");
     } finally {
