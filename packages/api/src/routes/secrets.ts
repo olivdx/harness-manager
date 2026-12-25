@@ -1,30 +1,13 @@
 import type { FastifyInstance } from "fastify";
-import { HarnessError, withDbErrors, type Harness } from "@harness/core";
-import { guardWrite, run } from "./write-guard.js";
-
-/** Name, code and stack frames only: the message of an unexpected error may quote the submitted value. */
-function withoutMessage(err: unknown): Error {
-  const { name = "Error", code, stack } = (err ?? {}) as { name?: string; code?: unknown; stack?: string };
-  const title = typeof code === "string" ? `${name} ${code}` : name;
-  // Only the lines at the end: a message can have several lines.
-  const frames = /(?:\n\s+at [^\n]*)+$/.exec(stack ?? "")?.[0] ?? "";
-  const safe = new Error(title);
-  safe.stack = `${title} (message withheld)${frames}`;
-  return safe;
-}
+import type { Harness } from "@harness/core";
+import { guardWrite, run, withholdMessage } from "./write-guard.js";
 
 /** Secrets for agents: list, add, edit, delete. No route returns a value; agents read them through MCP. */
 export async function registerSecretRoutes(app: FastifyInstance, harness: Harness): Promise<void> {
   await app.register(async (scope) => {
     scope.addHook("onRequest", guardWrite);
 
-    // Runs before the app's error handler, which logs unexpected errors.
-    scope.setErrorHandler(async (err) => {
-      const status = (err as { statusCode?: number }).statusCode;
-      if (typeof status === "number" && status >= 400 && status < 500) throw err;
-      const mapped = await withDbErrors(() => Promise.reject(err)).catch((x: unknown) => x);
-      throw mapped instanceof HarnessError ? mapped : withoutMessage(err);
-    });
+    scope.setErrorHandler(withholdMessage);
 
     scope.get("/secrets", async (_req, reply) => run(reply, () => harness.secrets.list()));
 

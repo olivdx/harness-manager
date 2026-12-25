@@ -8,6 +8,7 @@ import { isUniqueViolation } from "./db-errors.js";
 import { recordEvent } from "./events.js";
 import type { RepoService } from "./repos.js";
 import { assertInstalled, checkLoaded, skillKeys } from "./required-skills.js";
+import { whileNotRevoked } from "./revocation.js";
 import { RunService, type RunView } from "./runs.js";
 
 export type FeatureView = Feature & {
@@ -17,7 +18,7 @@ export type FeatureView = Feature & {
 
 /** Nobody holds the task any more. */
 const NO_HOLDER = { claimMachineId: null, claimWorktree: null, claimBranch: null, claimedAt: null } as const;
-const CLEAR_CLAIM = { ...NO_HOLDER, pauseNote: null, blockedReason: null } as const;
+export const CLEAR_CLAIM = { ...NO_HOLDER, pauseNote: null, blockedReason: null } as const;
 
 /** The claim columns of this worktree. The same path on another machine is another worktree. */
 export function holderOf(info: Checkout): { claimMachineId: string; claimWorktree: string } {
@@ -332,20 +333,22 @@ export class FeatureService {
     return null;
   }
 
-  /** Conditional claim; resolves to the claimed feature, or null when someone else won it. */
+  /** Conditional claim; resolves to the claimed feature, or null when someone else won it. A revoked machine cannot claim. */
   private async tryClaim(f: Feature, info: Checkout, branch: string, at: Date): Promise<Feature | null> {
     const { prisma } = this.deps;
     try {
-      const { count } = await prisma.feature.updateMany({
-        where: { id: f.id, state: "not_started" },
-        data: {
-          state: "active",
-          ...holderOf(info),
-          claimBranch: branch,
-          claimedAt: at,
-          pauseNote: null,
-        },
-      });
+      const { count } = await whileNotRevoked(prisma, info.machine.id, (tx) =>
+        tx.feature.updateMany({
+          where: { id: f.id, state: "not_started" },
+          data: {
+            state: "active",
+            ...holderOf(info),
+            claimBranch: branch,
+            claimedAt: at,
+            pauseNote: null,
+          },
+        }),
+      );
       if (count === 0) return null;
     } catch (e) {
       if (isUniqueViolation(e, "claimWorktree")) {

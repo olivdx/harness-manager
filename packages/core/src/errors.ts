@@ -19,7 +19,8 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "DB_UNAVAILABLE"
   | "VALIDATION"
-  | "SOURCE_UNAVAILABLE";
+  | "SOURCE_UNAVAILABLE"
+  | "MACHINE_REVOKED";
 
 export interface HarnessErrorInit {
   code: ErrorCode;

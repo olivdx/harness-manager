@@ -51,6 +51,7 @@ export { GitSkillFetcher, type Checkout as SkillCheckout, type GitSkillFetcherOp
 export { parseSkillFrontmatter, readSkillFiles, scanSkills } from "./skills/scan.js";
 export { SkillMirror, defaultSkillsDir } from "./skills/mirror.js";
 export { SecretCipher, defaultSecretKeyFile, type Sealed } from "./secrets/cipher.js";
+export { MachineService, type MachineView } from "./services/machines.js";
 export { findSecret } from "./secrets/mask.js";
 export { SecretService, type RevealedSecret, type SecretView } from "./services/secrets.js";
 export {
