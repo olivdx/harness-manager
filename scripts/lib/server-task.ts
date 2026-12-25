@@ -34,7 +34,7 @@ export interface InstallOptions {
 }
 
 /** A PowerShell single-quoted string body: single quotes are doubled. */
-function sq(s: string): string {
+export function sq(s: string): string {
   return s.replace(/'/g, "''");
 }
 

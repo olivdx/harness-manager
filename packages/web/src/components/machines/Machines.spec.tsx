@@ -156,15 +156,23 @@ describe("a new key", () => {
     expect(config).toEqual({
       mcpServers: {
         harness: {
-          command: "node",
-          args: ["<path to harness-mcp.mjs>"],
-          env: { HARNESS_CENTRE_URL: CENTRE, HARNESS_KEY: KEY },
+          command: "harness-mcp",
+          env: { HARNESS_KEY: KEY },
         },
       },
     });
 
     click("Done");
     expect(document.body.innerHTML).not.toContain(KEY);
+  });
+
+  it("names the centre's address only when harness-mcp would not find it by itself", async () => {
+    const url = "http://127.0.0.1:4100";
+    render(<Machines machines={[LOCAL]} now={NOW} centreUrl={url} actions={actions()} />);
+    await addLaptop();
+    const card = screen.getByRole("region", { name: "Key for laptop" });
+    const config = JSON.parse(card.querySelector("pre")!.textContent!) as { mcpServers: { harness: { env: unknown } } };
+    expect(config.mcpServers.harness.env).toEqual({ HARNESS_CENTRE_URL: url, HARNESS_KEY: KEY });
   });
 
   it("can be copied, and so can the configuration", async () => {

@@ -6,6 +6,9 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 
+/** Where harness-mcp looks for the centre when its configuration does not say (packages/plug/src/config.ts). */
+const DEFAULT_CENTRE_URL = "http://127.0.0.1:4000";
+
 /** A key as the server just issued it. It exists only in this card's props: closing the card forgets it. */
 export function IssuedKey({
   name,
@@ -26,9 +29,8 @@ export function IssuedKey({
     {
       mcpServers: {
         harness: {
-          command: "node",
-          args: ["<path to harness-mcp.mjs>"],
-          env: { HARNESS_CENTRE_URL: centreUrl, HARNESS_KEY: issuedKey },
+          command: "harness-mcp",
+          env: { ...(centreUrl === DEFAULT_CENTRE_URL ? {} : { HARNESS_CENTRE_URL: centreUrl }), HARNESS_KEY: issuedKey },
         },
       },
     },
@@ -55,8 +57,9 @@ export function IssuedKey({
         <CopyChip text={issuedKey} label="Copy key" />
       </div>
       <p className="break-words text-fg/80">
-        On {name}, add this to the client&apos;s settings and put in the real path of{" "}
-        <code className="font-mono text-[12px]">harness-mcp.mjs</code>. Claude Code reads{" "}
+        On {name}, run <code className="font-mono text-[12px]">pnpm plug:install</code> once in the harness-manager
+        folder (Windows; the README has the configuration for other systems). Then add this to the client&apos;s
+        settings. Claude Code reads{" "}
         <code className="font-mono text-[12px]">~/.claude.json</code>, Cursor reads{" "}
         <code className="font-mono text-[12px]">~/.cursor/mcp.json</code>. All clients on the machine use the same key.
       </p>

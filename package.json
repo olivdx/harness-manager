@@ -13,6 +13,8 @@
     "server:uninstall": "tsx scripts/server.ts uninstall",
     "server:restart": "tsx scripts/server.ts restart",
     "server:status": "tsx scripts/server.ts status",
+    "plug:install": "pnpm --filter @harness/plug build && tsx scripts/plug.ts install",
+    "plug:uninstall": "tsx scripts/plug.ts uninstall",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:backup": "tsx scripts/db-backup.ts",
