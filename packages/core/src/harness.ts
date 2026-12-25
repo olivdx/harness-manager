@@ -86,7 +86,7 @@ export function createHarness(opts: {
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
   const machines = new MachineService(deps, opts.allowKeyless ?? keylessAllowedByEnv());
   const read = new ReadService(deps, machines);
-  const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine);
+  const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine, undefined, () => machines.connected());
   return {
     prisma: opts.prisma,
     localMachine: machine,

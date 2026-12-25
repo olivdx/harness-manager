@@ -1,4 +1,4 @@
-export type PillKind = "feature" | "session" | "live" | "run" | "repo";
+export type PillKind = "feature" | "session" | "live" | "run" | "repo" | "machine";
 export type PillTone = "green" | "blue" | "amber" | "red" | "gray";
 export interface Pill {
   label: string;
@@ -33,6 +33,9 @@ const PILLS: Record<PillKind, Record<string, Pill>> = {
     failed: { label: "Failed", tone: "red" },
     timed_out: { label: "Timed out", tone: "red" },
     error: { label: "Error", tone: "red" },
+  },
+  machine: {
+    connected: { label: "Connected", tone: "green" },
   },
   repo: {
     ready: { label: "Ready", tone: "green" },

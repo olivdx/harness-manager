@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { listRepos, live, type LiveAgent, type LiveRun } from "@/lib/api";
+import { clientNames, clientWithVersion } from "@/lib/clients";
 import { duration, folderName, relativeTime } from "@/lib/format";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { MachineName } from "@/components/ui/MachineName";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusPill } from "@/components/ui/StatusPill";
 
@@ -23,15 +26,15 @@ const repoLink = (id: string, name: string) => (
   </Link>
 );
 
-function agentColumns(now: number): Array<Column<LiveAgent>> {
+function agentColumns(now: number, showMachine: boolean): Array<Column<LiveAgent>> {
   return [
     {
       key: "worktree",
       header: "Worktree",
       render: (a) => {
         const name = folderName(a.worktreePath);
-        const look = "block max-w-48 truncate font-medium text-fg";
-        return a.sessionId ? (
+        const look = "inline-block max-w-48 truncate align-bottom font-medium text-fg";
+        const worktree = a.sessionId ? (
           <Link href={`/sessions/${encodeURIComponent(a.sessionId)}`} title={a.worktreePath} className={`${look} hover:text-accent`}>
             {name}
           </Link>
@@ -40,7 +43,25 @@ function agentColumns(now: number): Array<Column<LiveAgent>> {
             {name}
           </span>
         );
+        return (
+          <>
+            {worktree}
+            <MachineName name={a.machineName} show={showMachine} />
+          </>
+        );
       },
+    },
+    {
+      key: "client",
+      header: "Client",
+      render: (a) =>
+        a.clients.length > 0 ? (
+          <span className="block min-w-24 max-w-28 whitespace-normal break-words text-fg/80" title={a.clients.map(clientWithVersion).join(", ")}>
+            {clientNames(a.clients)}
+          </span>
+        ) : (
+          muted("—")
+        ),
     },
     { key: "repo", header: "Repo", render: (a) => repoLink(a.repoId, a.repoName) },
     { key: "branch", header: "Branch", render: (a) => (a.branch ? mono(a.branch) : muted("—")) },
@@ -64,8 +85,9 @@ function agentColumns(now: number): Array<Column<LiveAgent>> {
       align: "right",
       render: (a) =>
         a.lastEvent ? (
-          <span className="text-[12px] text-muted">
-            <span className="font-mono text-fg/80">{a.lastEvent.name}</span> · {relativeTime(a.lastEvent.at, now)}
+          <span className="flex flex-col text-[12px] leading-4 text-muted">
+            <span className="font-mono text-fg/80">{a.lastEvent.name}</span>
+            {relativeTime(a.lastEvent.at, now)}
           </span>
         ) : a.status === "paused" && a.pauseNote ? (
           <span className="inline-block max-w-64 truncate align-middle text-[12px] text-muted" title={a.pauseNote}>
@@ -78,7 +100,7 @@ function agentColumns(now: number): Array<Column<LiveAgent>> {
   ];
 }
 
-function runColumns(repoName: (id: string) => string): Array<Column<LiveRun>> {
+function runColumns(repoName: (id: string) => string, showMachine: boolean): Array<Column<LiveRun>> {
   return [
     {
       key: "command",
@@ -96,9 +118,12 @@ function runColumns(repoName: (id: string) => string): Array<Column<LiveRun>> {
       key: "worktree",
       header: "Worktree",
       render: (r) => (
-        <span className="block max-w-40 truncate text-fg/80" title={r.worktreePath}>
-          {folderName(r.worktreePath)}
-        </span>
+        <>
+          <span className="inline-block max-w-40 truncate align-bottom text-fg/80" title={r.worktreePath}>
+            {folderName(r.worktreePath)}
+          </span>
+          <MachineName name={r.machineName} show={showMachine} />
+        </>
       ),
     },
     { key: "status", header: "Status", render: (r) => <StatusPill kind="run" value={r.status} /> },
@@ -118,7 +143,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
         <h2 className="mr-auto text-[15px] font-medium text-fg">{title}</h2>
         <span className="font-mono text-[11px] tabular-nums text-muted">{count}</span>
       </div>
-      <div className="px-2.5 pb-2.5">{children}</div>
+      <div className="overflow-x-auto px-2.5 pb-2.5">{children}</div>
     </Card>
   );
 }
@@ -128,9 +153,9 @@ function Section({ title, count, children }: { title: string; count: number; chi
  * session is gone: Paused with its note, or Orphaned) and queued or running checks.
  */
 export default async function LivePage() {
-  const loaded = await load(Promise.all([live(), listRepos()]), { notFoundOn404: false });
+  const loaded = await load(Promise.all([live(), listRepos(), severalMachines()]), { notFoundOn404: false });
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
-  const [{ agents, runs }, repos] = loaded;
+  const [{ agents, runs }, repos, showMachine] = loaded;
   const names = new Map(repos.map((r) => [r.id, r.name]));
   const now = Date.now();
 
@@ -142,15 +167,15 @@ export default async function LivePage() {
       />
       <Section title="Agents" count={agents.length}>
         <DataTable
-          columns={agentColumns(now)}
+          columns={agentColumns(now, showMachine)}
           rows={agents}
-          rowKey={(a) => a.sessionId ?? `claim:${a.repoId}:${a.worktreePath}`}
+          rowKey={(a) => a.sessionId ?? `claim:${a.repoId}:${a.machineName}:${a.worktreePath}`}
           empty="No agents running"
         />
       </Section>
       <Section title="Running" count={runs.length}>
         <DataTable
-          columns={runColumns((id) => names.get(id) ?? id)}
+          columns={runColumns((id) => names.get(id) ?? id, showMachine)}
           rows={runs}
           rowKey={(r) => r.id}
           empty="No checks queued or running"

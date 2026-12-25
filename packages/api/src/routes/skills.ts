@@ -17,7 +17,7 @@ export async function registerSkillRoutes(app: FastifyInstance, harness: Harness
     scope.get("/skills", async (_req, reply) => run(reply, () => harness.skills.listInstalled()));
 
     scope.get<{ Params: { key: string } }>("/skills/:key", async (req, reply) =>
-      run(reply, () => harness.skills.get(req.params.key)),
+      run(reply, () => harness.skills.get(req.params.key, harness.localMachine)),
     );
 
     scope.post<{ Body: { url?: string; name?: string } }>("/skills/sources", async (req, reply) => {

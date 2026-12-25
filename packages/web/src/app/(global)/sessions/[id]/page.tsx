@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { listRepos, session } from "@/lib/api";
 import { folderName, relativeTime, shortSha } from "@/lib/format";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Card } from "@/components/ui/Card";
 import { Facts } from "@/components/ui/Facts";
+import { MachineName } from "@/components/ui/MachineName";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { EventTimeline } from "@/components/sessions/EventTimeline";
@@ -16,9 +18,9 @@ export const dynamic = "force-dynamic";
 /** One session: where it ran, its handoff report (and force reason), then its events in order. */
 export default async function SessionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const loaded = await load(Promise.all([session(id), listRepos()]), { notFoundOn404: false });
+  const loaded = await load(Promise.all([session(id), listRepos(), severalMachines()]), { notFoundOn404: false });
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
-  const [s, repos] = loaded;
+  const [s, repos, showMachine] = loaded;
   if (!s) notFound();
 
   const now = Date.now();
@@ -51,7 +53,16 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               ),
             },
             { label: "Branch", value: mono(s.branch) },
-            { label: "Worktree", value: mono(s.worktreePath), wide: true },
+            {
+              label: "Worktree",
+              value: (
+                <span className="block break-all font-mono text-[12px]">
+                  {s.worktreePath}
+                  <MachineName name={s.machineName} show={showMachine} />
+                </span>
+              ),
+              wide: true,
+            },
             {
               label: "Commits",
               value: mono(

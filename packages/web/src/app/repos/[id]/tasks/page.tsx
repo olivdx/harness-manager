@@ -1,5 +1,6 @@
 import { features } from "@/lib/api";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { firstParam, type SearchParams } from "@/lib/params";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -17,8 +18,9 @@ export default async function TasksPage({
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const q = firstParam(sp.q) ?? "";
-  const loaded = await load(features(id));
+  const loaded = await load(Promise.all([features(id), severalMachines()]));
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
+  const [rows, showMachine] = loaded;
 
   return (
     <div className="flex flex-col gap-5">
@@ -26,7 +28,7 @@ export default async function TasksPage({
         title="Tasks"
         description={q.trim() ? `Tasks matching “${q.trim()}”, by state.` : "Every task, by state."}
       />
-      <TaskBoard rows={loaded} q={q} now={Date.now()} />
+      <TaskBoard rows={rows} q={q} now={Date.now()} showMachine={showMachine} />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { listRepos, run, type RunKind } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RunOutput } from "@/components/runs/RunOutput";
@@ -14,9 +15,9 @@ const KIND: Record<RunKind, string> = { feature: "Verification run", check: "Che
 /** One run: what it verified and where, then its command, status and output. */
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const loaded = await load(Promise.all([run(id), listRepos()]), { notFoundOn404: false });
+  const loaded = await load(Promise.all([run(id), listRepos(), severalMachines()]), { notFoundOn404: false });
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
-  const [r, repos] = loaded;
+  const [r, repos, showMachine] = loaded;
   if (!r) notFound();
 
   const repoName = repos.find((x) => x.id === r.repoId)?.name ?? r.repoId;
@@ -44,7 +45,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
           </span>
         }
       />
-      <RunOutput run={r} />
+      <RunOutput run={r} showMachine={showMachine} />
     </div>
   );
 }

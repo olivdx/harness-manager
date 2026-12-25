@@ -1,4 +1,4 @@
-import { isValidElement, type ReactNode } from "react";
+import { Fragment, isValidElement, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 export interface Column<T> {
@@ -39,6 +39,7 @@ export function DataTable<T>({
   rows,
   empty,
   rowKey,
+  detail,
   sort,
   onSort,
 }: {
@@ -46,6 +47,8 @@ export function DataTable<T>({
   rows: T[];
   empty: ReactNode;
   rowKey?: (row: T) => string;
+  /** A full-width line under the row, for example a list that belongs to it; null for none. */
+  detail?: (row: T) => ReactNode;
   sort?: TableSort;
   onSort?: (key: string) => void;
 }) {
@@ -94,31 +97,44 @@ export function DataTable<T>({
             </td>
           </tr>
         ) : (
-          rows.map((row, i) => (
-            <tr key={rowKey ? rowKey(row) : i} className="group">
-              {columns.map((c) => {
-                const content = c.render(row);
-                return (
-                  <td
-                    key={c.key}
-                    className={cn(
-                      "h-12 border-b border-border px-3 align-middle text-fg group-last:border-b-0",
-                      right(c) ? "text-right tabular-nums" : "text-left",
-                      c.truncate ? "w-full max-w-0" : "whitespace-nowrap",
-                    )}
-                  >
-                    {c.truncate ? (
-                      <div className="truncate" title={oneLine(textOf(content))}>
-                        {content}
-                      </div>
-                    ) : (
-                      content
-                    )}
-                  </td>
-                );
-              })}
-            </tr>
-          ))
+          rows.map((row, i) => {
+            const below = detail?.(row) ?? null;
+            return (
+              <Fragment key={rowKey ? rowKey(row) : i}>
+                <tr className="group">
+                  {columns.map((c) => {
+                    const content = c.render(row);
+                    return (
+                      <td
+                        key={c.key}
+                        className={cn(
+                          "h-12 px-3 align-middle text-fg",
+                          below === null && "border-b border-border group-last:border-b-0",
+                          right(c) ? "text-right tabular-nums" : "text-left",
+                          c.truncate ? "w-full max-w-0" : "whitespace-nowrap",
+                        )}
+                      >
+                        {c.truncate ? (
+                          <div className="truncate" title={oneLine(textOf(content))}>
+                            {content}
+                          </div>
+                        ) : (
+                          content
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+                {below === null ? null : (
+                  <tr className="group">
+                    <td colSpan={columns.length} className="border-b border-border px-3 group-last:border-b-0">
+                      {below}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })
         )}
       </tbody>
     </table>

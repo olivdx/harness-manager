@@ -71,9 +71,19 @@ function TaskCard({ row, now, onOpen }: { row: FeatureRow; now: number; onOpen: 
 /**
  * The repo's tasks as a board, one column per state: Not started · Active · Blocked ·
  * Ready to merge · Merged. `q` keeps tasks whose key or behavior contains it (any case).
- * `now` (ms) dates the relative times.
+ * `now` (ms) dates the relative times; `showMachine` names the machine in a task's details.
  */
-export function TaskBoard({ rows, q = "", now = Date.now() }: { rows: FeatureRow[]; q?: string; now?: number }) {
+export function TaskBoard({
+  rows,
+  q = "",
+  now = Date.now(),
+  showMachine = false,
+}: {
+  rows: FeatureRow[];
+  q?: string;
+  now?: number;
+  showMachine?: boolean;
+}) {
   const term = q.trim().toLowerCase();
   const [selected, setSelected] = useState<FeatureRow | null>(null);
   const visible = term
@@ -111,7 +121,7 @@ export function TaskBoard({ rows, q = "", now = Date.now() }: { rows: FeatureRow
           );
         })}
       </div>
-      {selected ? <TaskDetailModal row={selected} now={now} onClose={() => setSelected(null)} /> : null}
+      {selected ? <TaskDetailModal row={selected} now={now} showMachine={showMachine} onClose={() => setSelected(null)} /> : null}
     </>
   );
 }

@@ -1,10 +1,14 @@
 import { promises as fs } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createHarness, GitSkillFetcher, OPERATING_RULES, UNMANAGED_RULES, type Harness } from "@harness/core";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createHarness, GitSkillFetcher, localOps, OPERATING_RULES, UNMANAGED_RULES, type Harness } from "@harness/core";
 import { createGitRepo, createTestDb, type GitFixture, type TestDb } from "@harness/core/testing";
+import { createMcpHttpHandler } from "../http.js";
+import { connectFakePlug, type FakePlugOptions } from "../testing/fake-plug.js";
 import { ALL_TOOLS } from "./index.js";
 import { invokeTool } from "./run-tool.js";
 import type { ToolContext } from "./types.js";
@@ -128,6 +132,81 @@ describe("harness_get_skill_file", () => {
     const r = await call("harness_get_skill_file", { name: "kit:alpha", path: "font.bin" });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain(path.join(skillsDir, "kit", "alpha", "font.bin"));
+  });
+});
+
+describe("skills on another machine", () => {
+  const exists = (file: string) => fs.stat(file).then(() => true, () => false);
+
+  /** A centre over HTTP and a machine with a key and its own skills folder. */
+  async function laptop(name: string) {
+    const handler = createMcpHttpHandler(harness, { sweepIntervalMs: 0 });
+    const server = http.createServer((req, res) => {
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        await handler.handle(req, res, chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      })().catch(() => res.destroy());
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hm-laptop-skills-"));
+    const { key } = await harness.machines.create(name);
+    return {
+      dir,
+      connect: (ops: FakePlugOptions["ops"] = localOps({ skillsDir: dir })) =>
+        connectFakePlug({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, key, ops }),
+      close: async () => {
+        await handler.close();
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+        await fs.rm(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("are written there when loaded, and removed there on uninstall, at once or on the next connection", async () => {
+    const b = await laptop("laptop-skills");
+    try {
+      const alpha = path.join(b.dir, "kit", "alpha");
+      const first = await b.connect();
+      expect(await first.call("harness_get_skill", { name: "kit:alpha" })).toMatchObject({ body: ALPHA, baseDir: alpha });
+      expect((await fs.readFile(path.join(alpha, "font.bin"))).equals(FONT)).toBe(true);
+
+      const src = (await harness.skills.listSources()).find((s) => s.name === "kit")!;
+      const install = () => harness.skills.install({ sourceId: src.id, dir: "alpha", catalogCommit: src.catalogCommit! });
+      await harness.skills.uninstall("kit:alpha");
+      await vi.waitFor(async () => expect(await exists(alpha)).toBe(false), { timeout: 5000 });
+
+      await install();
+      const file = await first.call("harness_get_skill_file", { name: "kit:alpha", path: "scripts/run.sh" });
+      expect(file.absPath).toBe(path.join(alpha, "scripts", "run.sh"));
+      expect(await exists(file.absPath)).toBe(true);
+      await first.close();
+      await harness.skills.uninstall("kit:alpha");
+      expect(await exists(alpha)).toBe(true);
+
+      const second = await b.connect();
+      await vi.waitFor(async () => expect(await exists(alpha)).toBe(false), { timeout: 10_000 });
+      await second.close();
+      await install();
+    } finally {
+      await b.close();
+    }
+  });
+
+  it("come with a warning when their files could not be written", async () => {
+    const b = await laptop("laptop-full");
+    try {
+      const ops = { ...localOps({ skillsDir: b.dir }), writeSkill: async () => Promise.reject(new Error("ENOSPC: no space left")) };
+      const p = await b.connect(ops);
+      const { body, warning } = await p.call("harness_get_skill", { name: "kit:alpha" });
+      expect(body).toBe(ALPHA);
+      expect(warning).toMatch(/^The skill's files could not be written to this machine: .*ENOSPC/);
+      await expect(p.call("harness_get_skill_file", { name: "kit:alpha", path: "font.bin" })).rejects.toThrow(/font\.bin[^]*could not be written[^]*ENOSPC/);
+      await p.close();
+    } finally {
+      await b.close();
+    }
   });
 });
 

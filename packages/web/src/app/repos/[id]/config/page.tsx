@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { repo, type CheckCommand } from "@/lib/api";
 import { shortSha } from "@/lib/format";
 import { isApiProblem, load } from "@/lib/load";
+import { severalMachines } from "@/lib/machines";
 import { ApiNotice } from "@/components/ui/ApiNotice";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
@@ -50,10 +51,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** The repo's configuration: where it lives, how to set it up and check it, and its hard constraints. */
 export default async function ConfigPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const loaded = await load(repo(id));
+  const loaded = await load(Promise.all([repo(id), severalMachines()]));
   if (isApiProblem(loaded)) return <ApiNotice error={loaded} />;
-  if (!loaded) notFound();
-  const r = loaded;
+  const [r, showMachine] = loaded;
+  if (!r) notFound();
 
   return (
     <div className="flex flex-col gap-5">
@@ -62,7 +63,23 @@ export default async function ConfigPage({ params }: { params: Promise<{ id: str
         <Facts
           className="p-5"
           items={[
-            { label: "Local path", value: mono(r.checkouts.map((c) => c.localPath).join(", ") || null), wide: true },
+            {
+              label: "Local path",
+              value:
+                r.checkouts.length > 0 ? (
+                  <ul className="flex flex-col gap-1">
+                    {r.checkouts.map((c) => (
+                      <li key={c.machineName} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                        {showMachine ? <span className="text-muted">{c.machineName}</span> : null}
+                        {mono(c.localPath)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  none
+                ),
+              wide: true,
+            },
             { label: "Main branch", value: mono(r.mainBranch) },
             { label: "Shell", value: mono(r.shell) },
             { label: "Remote", value: mono(r.remoteUrl), wide: true },

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HarnessError } from "../errors.js";
 import { SkillMirror } from "./mirror.js";
 
@@ -62,6 +62,18 @@ describe("SkillMirror", () => {
     expect(await fs.readdir(path.join(root, "kit"))).toEqual(["alpha"]);
     await mirror.remove("kit", "alpha");
     expect(await mirror.treeOf("kit", "alpha")).toBeNull();
+  });
+
+  it("a removal that stops half way leaves the skill listed, with a tree that no skill has", async () => {
+    await mirror.write("kit", "alpha", [file("SKILL.md", "x")], "tree-1");
+    const rm = vi.spyOn(fs, "rm").mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    await expect(mirror.remove("kit", "alpha")).rejects.toThrow("EBUSY");
+    rm.mockRestore();
+    const trees = await mirror.trees();
+    expect(Object.keys(trees)).toEqual(["kit:alpha"]);
+    expect(trees["kit:alpha"]).not.toBe("tree-1");
+    await mirror.remove("kit", "alpha");
+    expect(await mirror.trees()).toEqual({});
   });
 
   it("knows no tree for a folder deleted by hand", async () => {
