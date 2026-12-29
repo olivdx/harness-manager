@@ -7,6 +7,7 @@ import { FeatureService } from "./services/features.js";
 import { KnowledgeService } from "./services/knowledge.js";
 import { nameLocalMachine } from "./services/local-machine.js";
 import { MachineService, keylessAllowedByEnv } from "./services/machines.js";
+import { ProgressService } from "./services/progress.js";
 import { ReadService } from "./services/read.js";
 import { RepoService } from "./services/repos.js";
 import { RunService } from "./services/runs.js";
@@ -37,6 +38,8 @@ export interface Harness {
   checks: ChecksService;
   context: ContextService;
   read: ReadService;
+  /** What the worktrees of active tasks have changed. It reads only between its start() and stop(). */
+  progress: ProgressService;
   /** Machine-wide skill sources and installed skills (the Marketplace). */
   skills: SkillService;
   /** Machine-wide encrypted secrets that agents can read. */
@@ -85,7 +88,8 @@ export function createHarness(opts: {
   const checks = new ChecksService(deps, runs, features, repos, sessions);
   const context = new ContextService(deps, repos, sessions, knowledge, runs, features, checks, secrets);
   const machines = new MachineService(deps, opts.allowKeyless ?? keylessAllowedByEnv());
-  const read = new ReadService(deps, machines);
+  const progress = new ProgressService(deps, machine, () => machines.connected());
+  const read = new ReadService(deps, machines, progress);
   const skills = new SkillService(deps, opts.skillFetcher ?? new GitSkillFetcher(), machine, undefined, () => machines.connected());
   return {
     prisma: opts.prisma,
@@ -101,6 +105,7 @@ export function createHarness(opts: {
     checks,
     context,
     read,
+    progress,
     skills,
     secrets,
     machines,

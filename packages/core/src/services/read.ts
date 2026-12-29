@@ -13,6 +13,7 @@ import type {
 } from "../generated/prisma/client.js";
 import type { HarnessDeps } from "../harness.js";
 import type { ClientInfo, MachineService } from "./machines.js";
+import type { ProgressService, TaskProgress } from "./progress.js";
 import { skillKeys } from "./required-skills.js";
 
 /** Live status of an open session. */
@@ -28,11 +29,16 @@ const DAY_MS = 86_400_000;
 const FEATURE_STATES: FeatureState[] = ["not_started", "active", "blocked", "passing", "merged"];
 const FAILED_STATUSES: RunStatus[] = ["failed", "timed_out", "error"];
 
-/** An active run wins; else an event less than 5 minutes old means working; else quiet. */
-export function liveStatus(i: { lastEventAt: Date | null; hasActiveRun: boolean; now: Date }): SessionLiveStatus {
+/** An active run wins; else an event or a file change less than 5 minutes old means working; else quiet. */
+export function liveStatus(i: {
+  lastEventAt: Date | null;
+  lastChangeAt?: Date | null;
+  hasActiveRun: boolean;
+  now: Date;
+}): SessionLiveStatus {
   if (i.hasActiveRun) return "running_check";
-  if (i.lastEventAt && i.now.getTime() - i.lastEventAt.getTime() < QUIET_AFTER_MS) return "working";
-  return "quiet";
+  const recent = (at: Date | null | undefined) => !!at && i.now.getTime() - at.getTime() < QUIET_AFTER_MS;
+  return recent(i.lastEventAt) || recent(i.lastChangeAt) ? "working" : "quiet";
 }
 
 export interface CheckCommand {
@@ -84,6 +90,8 @@ export interface LiveAgent {
   claim: { key: string; behavior: string; state: FeatureState } | null;
   /** The claim's handoff note; set only on a `paused` row. */
   pauseNote: string | null;
+  /** What the worktree has changed for its `active` claim; null without one and when it could not be read. */
+  progress: TaskProgress | null;
   lastEvent: { name: string; at: Date; ok: boolean } | null;
   startedAt: Date | null;
 }
@@ -128,6 +136,8 @@ export interface FeatureRow {
   claimBranch: string | null;
   pauseNote: string | null;
   blockedReason: string | null;
+  /** What the worktree has changed; null unless the task is `active`, and when it could not be read. */
+  progress: TaskProgress | null;
   stale: boolean;
   regressed: boolean;
   verificationEdited: boolean;
@@ -198,7 +208,12 @@ export class ReadService {
     private readonly deps: HarnessDeps,
     /** The live connections of this process. */
     private readonly connections: Pick<MachineService, "clientsOf"> = { clientsOf: () => [] },
+    private readonly progress: Pick<ProgressService, "of"> = { of: () => null },
   ) {}
+
+  private progressOf(f: { id: string; state: FeatureState } | undefined): TaskProgress | null {
+    return f?.state === "active" ? this.progress.of(f.id) : null;
+  }
 
   private async summaries(repoId?: string): Promise<Array<RepoSummary & { _row: unknown }>> {
     const { prisma } = this.deps;
@@ -322,6 +337,7 @@ export class ReadService {
     const agents: LiveAgent[] = sessions.map((s) => {
       const ev = lastBySession.get(s.id);
       const f = claimBy.get(sessionKey(s));
+      const progress = this.progressOf(f);
       return {
         sessionId: s.id,
         repoId: s.repoId,
@@ -332,11 +348,13 @@ export class ReadService {
         branch: s.branch,
         status: liveStatus({
           lastEventAt: ev?.at ?? null,
+          lastChangeAt: progress?.changedAt,
           hasActiveRun: busy.has(sessionKey(s)),
           now,
         }),
         claim: f ? { key: f.key, behavior: f.behavior, state: f.state } : null,
         pauseNote: null,
+        progress,
         lastEvent: ev ? { name: ev.name, at: ev.at, ok: ev.ok } : null,
         startedAt: s.startedAt,
       };
@@ -355,6 +373,7 @@ export class ReadService {
         status: f.pauseNote ? "paused" : "orphaned",
         claim: { key: f.key, behavior: f.behavior, state: f.state },
         pauseNote: f.pauseNote || null,
+        progress: this.progressOf(f),
         lastEvent: null,
         startedAt: null,
       });
@@ -412,6 +431,7 @@ export class ReadService {
         claimBranch: f.claimBranch,
         pauseNote: f.pauseNote,
         blockedReason: f.blockedReason,
+        progress: this.progressOf(f),
         stale: f.stale,
         regressed: f.regressed,
         verificationEdited: f.verificationEditedAt !== null,

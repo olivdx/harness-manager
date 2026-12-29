@@ -19,6 +19,7 @@ function agent(over: Partial<LiveAgent> = {}): LiveAgent {
     status: "working",
     claim: { key: "F01", behavior: "Login works with email and password", state: "active" },
     pauseNote: null,
+    progress: null,
     lastEvent: { name: "harness_run_verification", at: new Date(Date.now() - 2 * 60_000).toISOString(), ok: true },
     startedAt: new Date(Date.now() - 30 * 60_000).toISOString(),
     ...over,
@@ -51,6 +52,14 @@ describe("LivePanel", () => {
   it("is headed 'Live'", () => {
     render(<LivePanel data={data([], [])} />);
     expect(screen.getByRole("complementary")).toHaveTextContent(/^Live/);
+  });
+
+  it("shows what the task's worktree has changed, and nothing when that is unknown", () => {
+    const changedAt = new Date(Date.now() - 42_000).toISOString();
+    const { rerender } = render(<LivePanel data={data([agent({ progress: { commits: 3, files: 12, changedAt } })], [])} />);
+    expect(screen.getByText(/^3 commits · 12 files · changed 4\ds ago$/)).toBeInTheDocument();
+    rerender(<LivePanel data={data([agent({ progress: null })], [])} />);
+    expect(screen.queryByText(/commits|No changes/)).toBeNull();
   });
 
   it("with no agents says so and offers the three prompt chips", () => {

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Bot, GitBranch, Plug, Terminal } from "lucide-react";
 import type { LiveAgent, LiveData, LiveRun } from "@/lib/api";
 import { clientNames, clientWithVersion } from "@/lib/clients";
-import { duration, folderName, relativeTime } from "@/lib/format";
+import { duration, folderName, progressText, relativeTime } from "@/lib/format";
 import { RightPanel } from "@/components/shell/RightPanel";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MachineName } from "@/components/ui/MachineName";
@@ -59,6 +59,7 @@ function AgentRow({ agent, showMachine }: { agent: LiveAgent; showMachine: boole
       ) : (
         <p className="text-[12.5px] text-muted">No task claimed</p>
       )}
+      {agent.progress ? <p className="text-[12px] text-fg/80">{progressText(agent.progress)}</p> : null}
       <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
         {lastEvent ? (
           <>
@@ -104,7 +105,7 @@ function RunRow({ run, showMachine }: { run: LiveRun; showMachine: boolean }) {
 
 /**
  * The shell's right column: agents with an open session or an active claim (worktree folder,
- * clients, branch, claimed task, live pill, last event — or the pause note of a paused claim) and the
+ * clients, branch, claimed task, what it has changed, live pill, last event — or the pause note of a paused claim) and the
  * checks queued or running. With no agents it offers the harness prompts as copy chips.
  * `showMachine` adds the machine to each worktree.
  */

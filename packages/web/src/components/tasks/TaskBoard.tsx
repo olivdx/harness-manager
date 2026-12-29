@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { GitBranch } from "lucide-react";
 import type { FeatureRow, FeatureState } from "@/lib/api";
-import { duration, relativeTime } from "@/lib/format";
+import { duration, progressText, relativeTime } from "@/lib/format";
 import { pillFor } from "@/lib/pill";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { TaskDetailModal } from "./TaskDetailModal";
@@ -47,6 +47,7 @@ function TaskCard({ row, now, onOpen }: { row: FeatureRow; now: number; onOpen: 
             {row.blockedReason}
           </p>
         ) : null}
+        {row.progress ? <p className="text-[12px] text-fg/80">{progressText(row.progress, now)}</p> : null}
         {branch ? (
           <p className="flex min-w-0 items-center gap-1.5 text-muted">
             <GitBranch aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />

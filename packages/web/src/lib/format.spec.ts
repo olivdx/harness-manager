@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { diffText, duration, folderName, relativeTime, shortSha } from "./format";
+import { diffText, duration, folderName, progressText, relativeTime, shortSha } from "./format";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -48,6 +48,17 @@ describe("diffText", () => {
   it("uses the minus sign U+2212, not a hyphen", () => {
     expect(diffText({ files: 1, insertions: 1, deletions: 2 })).toContain("\u2212");
     expect(diffText({ files: 1, insertions: 1, deletions: 2 })).not.toContain("-");
+  });
+});
+
+describe("progressText", () => {
+  it.each([
+    [{ commits: 3, files: 12, changedAt: ago(42_000) }, "3 commits · 12 files · changed 42s ago"],
+    [{ commits: 1, files: 1, changedAt: ago(1_000) }, "1 commit · 1 file · changed just now"],
+    [{ commits: 0, files: 2, changedAt: null }, "0 commits · 2 files"],
+    [{ commits: 0, files: 0, changedAt: null }, "No changes yet"],
+  ])("%j → %s", (progress, expected) => {
+    expect(progressText(progress, NOW)).toBe(expected);
   });
 });
 

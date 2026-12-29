@@ -1,5 +1,7 @@
 import http from "node:http";
+import { writeFileSync } from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -233,6 +235,39 @@ describe("startServer", () => {
     await closing;
     expect(late.statusCode).toBe(503);
     expect(late.headers["mcp-session-id"]).toBeUndefined();
+  });
+});
+
+describe("task progress", () => {
+  it("is read from git while the server runs, and served without a request for it", async () => {
+    const wt = await f.worktree("server/progress");
+    writeFileSync(path.join(wt, "new.txt"), "x");
+    const task = await db.prisma.feature.create({
+      data: {
+        repoId, key: "PROGRESS", behavior: "b", verification: "true", state: "active",
+        claimMachineId: "local", claimWorktree: wt, claimBranch: "server/progress",
+      },
+    });
+    try {
+      const harness = createHarness({ prisma: db.prisma, databaseUrl: db.url });
+      const stop = vi.spyOn(harness.progress, "stop");
+      const s = await startServer({ harness, port: 0, mcp: { sweepIntervalMs: 0 } });
+      servers.push(s);
+      await vi.waitFor(
+        async () => {
+          const { agents } = JSON.parse((await raw(`${s.url}/live`, "GET", {})).body);
+          expect(agents).toContainEqual(
+            expect.objectContaining({ worktreePath: wt, progress: { commits: 0, files: 1, changedAt: expect.any(String) } }),
+          );
+        },
+        { timeout: 10_000, interval: 100 },
+      );
+      expect(stop).not.toHaveBeenCalled();
+      await s.close();
+      expect(stop).toHaveBeenCalled();
+    } finally {
+      await db.prisma.feature.delete({ where: { id: task.id } });
+    }
   });
 });
 

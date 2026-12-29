@@ -270,7 +270,7 @@ Open <http://127.0.0.1:3000>. Pages refresh every 3 seconds. The API is served b
 | Page | Shows |
 | --- | --- |
 | `/` | All repos: status, done/total tasks, agents, ready to merge |
-| `/live` | Running agents (worktree, branch, task), paused or orphaned claims, and queued/running commands |
+| `/live` | Running agents (worktree, branch, task, and its commits, changed files and last change, read from git every 15 seconds), paused or orphaned claims, and queued/running commands. **Quiet** means no harness call and no file change for 5 minutes |
 | `/marketplace` | Skill sources: install, update and remove skills |
 | `/secrets` | Secrets agents can read: add, edit, delete, last use. Values are never shown |
 | `/machines` | Machines and their keys: add, new key, revoke; connected clients and tasks held |

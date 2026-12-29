@@ -63,6 +63,13 @@ describe("liveStatus", () => {
   it("an active run wins", () => {
     expect(liveStatus({ lastEventAt: at(3_600_000), hasActiveRun: true, now: NOW })).toBe("running_check");
   });
+  it("a recent file change counts like a recent tool call", () => {
+    const old = { lastEventAt: at(3_600_000), hasActiveRun: false, now: NOW };
+    expect(liveStatus({ ...old, lastChangeAt: at(4 * 60_000) })).toBe("working");
+    expect(liveStatus({ ...old, lastChangeAt: at(5 * 60_000) })).toBe("quiet");
+    expect(liveStatus({ ...old, lastChangeAt: null })).toBe("quiet");
+    expect(liveStatus({ lastEventAt: at(1000), lastChangeAt: at(3_600_000), hasActiveRun: false, now: NOW })).toBe("working");
+  });
 });
 
 describe("listRepos / repo", () => {
@@ -224,6 +231,38 @@ describe("live", () => {
     expect(all.byRepo[a.id]).toBe(2);
     expect(all.byRepo[b.id]).toBe(1);
     expect(all.total).toBe(Object.values(all.byRepo).reduce((n, c) => n + c, 0));
+  });
+});
+
+describe("progress", () => {
+  it("goes with active tasks, on their live row and in the task list, and keeps a silent agent working", async () => {
+    const repo = await newRepo();
+    const wt = (n: string) => `/wt/${repo.id}/${n}`;
+    const claim = (n: string) => ({ claimMachineId: "local", claimWorktree: wt(n), claimBranch: "feat/x" });
+    const silent = await feat(repo.id, "active", claim("silent"));
+    const paused = await feat(repo.id, "active", { ...claim("paused"), pauseNote: "later" });
+    const blocked = await feat(repo.id, "blocked", claim("blocked"));
+    const unread = await feat(repo.id, "active", claim("unread"));
+    await session(repo.id, wt("silent"));
+    await session(repo.id, wt("blocked"));
+    await session(repo.id, wt("unread"));
+    const progress = { commits: 3, files: 12, changedAt: new Date(NOW.getTime() - 40_000) };
+    const reader = new ReadService(deps(), undefined, { of: (id) => (id === unread.id ? null : progress) });
+
+    const { agents } = await reader.live(repo.id, NOW);
+    const row = (key: string) => agents.find((a) => a.claim?.key === key)!;
+    expect(row(silent.key)).toMatchObject({ status: "working", progress });
+    expect(row(paused.key)).toMatchObject({ status: "paused", progress });
+    expect(row(blocked.key)).toMatchObject({ status: "quiet", progress: null });
+    expect(row(unread.key)).toMatchObject({ status: "quiet", progress: null });
+
+    const rows = await reader.features(repo.id);
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.progress]))).toEqual({
+      [silent.key]: progress,
+      [paused.key]: progress,
+      [blocked.key]: null,
+      [unread.key]: null,
+    });
   });
 });
 
