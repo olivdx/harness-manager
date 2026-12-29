@@ -116,6 +116,15 @@ export function describeMachineOps(name: string, make: () => Promise<{ ops: Mach
       expect(await ops.mergeBase(g.dir, second, UNKNOWN_SHA)).toBeNull();
     });
 
+    it("worktreeProgress tells what a branch and its working tree add to main", async () => {
+      const wt = await g.worktree("feat/progress");
+      expect(await ops.worktreeProgress(wt, "main")).toEqual({ commits: 0, files: 0, changedMsAgo: null });
+      writeFileSync(path.join(wt, "new.txt"), "x");
+      const { changedMsAgo, ...counts } = await ops.worktreeProgress(wt, "main");
+      expect(counts).toEqual({ commits: 0, files: 1 });
+      expect(changedMsAgo).toBeLessThan(60_000);
+    });
+
     it("diffStat counts files and lines", async () => {
       expect(await ops.diffStat(g.dir, first, second)).toEqual({ files: 2, insertions: 3, deletions: 1 });
     });

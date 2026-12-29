@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { HarnessError } from "../errors.js";
 import { git, gitRaw, GitCommandError } from "./git.js";
@@ -9,6 +10,16 @@ export interface WorktreeInfo {
   branch: string | null;
   headSha: string;
   remoteUrl: string | null;
+}
+
+/** What a worktree adds to main. */
+export interface WorktreeProgress {
+  /** Commits on HEAD that main does not have. */
+  commits: number;
+  /** Files that differ from where HEAD left main: committed, uncommitted and untracked, without ignored ones. */
+  files: number;
+  /** Age of the newest of the last commit and the uncommitted files; null when there is nothing to date. */
+  changedMsAgo: number | null;
 }
 
 export function normalizePath(p: string): string {
@@ -282,4 +293,36 @@ export async function diffStat(
     if (m[2] !== "-") deletions += Number(m[2]);
   }
   return { files, insertions, deletions };
+}
+
+/** `cwd` is the top of the worktree. Fails when `main` does not exist or shares no history with HEAD. */
+export async function worktreeProgress(cwd: string, main: string): Promise<WorktreeProgress> {
+  const mainSha = await resolveMain(cwd, main);
+  if (!mainSha) throw new Error(`Branch ${main} does not exist in ${cwd}`);
+  const names = async (args: string[]) => (await gitRaw(cwd, args)).split("\x00").filter(Boolean);
+  const changedSince = (rev: string) =>
+    names(["diff", "--name-only", "-z", "--no-renames", "--no-relative", "--no-ext-diff", rev, "--"]);
+  const [commits, sinceMain, uncommitted, others] = await Promise.all([
+    git(cwd, ["rev-list", "--count", `${mainSha}..HEAD`]).then(Number),
+    mergeBase(cwd, mainSha, "HEAD").then(changedSince),
+    changedSince("HEAD"),
+    names(["ls-files", "--others", "--exclude-standard", "-z"]),
+  ]);
+  // A path ending in "/" is another repo or worktree nested in this one.
+  const untracked = others.filter((f) => !f.endsWith("/"));
+  const times = await Promise.all(
+    [...uncommitted, ...untracked].map((f) =>
+      stat(path.join(cwd, f)).then(
+        (s) => s.mtimeMs,
+        () => 0, // deleted
+      ),
+    ),
+  );
+  if (commits > 0) times.push(Number(await git(cwd, ["log", "-1", "--format=%ct", "HEAD"])) * 1000);
+  const last = times.reduce((a, b) => Math.max(a, b), 0);
+  return {
+    commits,
+    files: new Set([...sinceMain, ...untracked]).size,
+    changedMsAgo: last > 0 ? Math.max(0, Math.round(Date.now() - last)) : null,
+  };
 }

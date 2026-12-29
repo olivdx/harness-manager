@@ -16,6 +16,7 @@ import {
   normalizePath,
   resolveMain,
   trackedFiles,
+  worktreeProgress,
 } from "../git/inspect.js";
 import { execCommand } from "../runner/exec.js";
 import { SkillMirror, defaultSkillsDir } from "../skills/mirror.js";
@@ -66,6 +67,7 @@ export function localOps(opts: { skillsDir?: string; hideEnv?: string[] } = {}):
     addedLines,
     commitMessages,
     trackedFiles,
+    worktreeProgress,
     exec: (req, signal) => execCommand({ ...req, signal, ...(hideEnv.length > 0 ? { env: envWithout(hideEnv) } : {}) }),
     skillTrees: () => mirror.trees(),
     writeSkill: (source, skill, files, treeSha) =>
