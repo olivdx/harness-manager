@@ -25,6 +25,7 @@ const AGENT: LiveAgent = {
   status: "working",
   claim: null,
   pauseNote: null,
+  progress: null,
   lastEvent: null,
   startedAt: AT,
 };
@@ -154,6 +155,7 @@ describe("the machine's name beside a worktree", () => {
       machineName: "desk",
       claimBranch: "feat/login",
       pauseNote: null,
+      progress: null,
       blockedReason: null,
       stale: false,
       regressed: false,

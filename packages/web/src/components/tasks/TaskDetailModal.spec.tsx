@@ -24,6 +24,7 @@ function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior"
     machineName: null,
     claimBranch: null,
     pauseNote: null,
+    progress: null,
     blockedReason: null,
     stale: false,
     regressed: false,
@@ -173,6 +174,13 @@ describe("task detail triggers", () => {
     fireEvent.click(screen.getByRole("button", { name: /F02/ }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Signup form validates input")).toBeInTheDocument();
+  });
+
+  it("shows on a board card what the task's worktree has changed", () => {
+    const progress = { commits: 1, files: 4, changedAt: new Date(NOW - 5 * 60_000).toISOString() };
+    render(<TaskBoard rows={[feature({ key: "F03", behavior: "b", state: "active", progress }), BARE]} now={NOW} />);
+    expect(screen.getByRole("button", { name: /F03/ })).toHaveTextContent("1 commit · 4 files · changed 5m ago");
+    expect(screen.getByRole("button", { name: /F02/ })).not.toHaveTextContent(/commit|No changes/);
   });
 
   it("does not open the dialog when the Last run link on a board card is clicked", () => {

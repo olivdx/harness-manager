@@ -64,6 +64,13 @@ export interface ClientInfo {
   version: string;
 }
 
+/** What an active task's worktree adds to main, read from git by the server. */
+export interface TaskProgress {
+  commits: number;
+  files: number;
+  changedAt: IsoDate | null;
+}
+
 export interface LiveAgent {
   sessionId: string | null;
   repoId: string;
@@ -77,6 +84,8 @@ export interface LiveAgent {
   claim: { key: string; behavior: string; state: FeatureState } | null;
   /** The claim's handoff note; set only on a `paused` row. */
   pauseNote: string | null;
+  /** null without an `active` claim and when it could not be read. */
+  progress: TaskProgress | null;
   lastEvent: { name: string; at: IsoDate; ok: boolean } | null;
   startedAt: IsoDate | null;
 }
@@ -122,6 +131,8 @@ export interface FeatureRow {
   claimBranch: string | null;
   pauseNote: string | null;
   blockedReason: string | null;
+  /** null unless the task is `active`, and when it could not be read. */
+  progress: TaskProgress | null;
   stale: boolean;
   regressed: boolean;
   verificationEdited: boolean;

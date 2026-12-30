@@ -31,6 +31,7 @@ export {
   type SessionRow,
   type TimelineEntry,
 } from "./services/read.js";
+export { ProgressService, type TaskProgress } from "./services/progress.js";
 export { RepoService } from "./services/repos.js";
 export { SessionService, type CloseData } from "./services/sessions.js";
 export { KnowledgeService, type DocSummary } from "./services/knowledge.js";

@@ -27,6 +27,7 @@ function feature(over: Partial<FeatureRow> & Pick<FeatureRow, "key" | "behavior"
     machineName: null,
     claimBranch: null,
     pauseNote: null,
+    progress: null,
     blockedReason: null,
     stale: false,
     regressed: false,

@@ -3,7 +3,10 @@ import { HarnessError, type ErrorCode } from "../errors.js";
 import type { ExecResult } from "../runner/exec.js";
 import type { Machine, MachineOps } from "./types.js";
 
-/** Changes only when the operations below change; new tools and rules never change it. */
+/**
+ * Changes only when the operations below change so that an older plug cannot work with the centre. An added
+ * operation that the centre can do without, like worktreeProgress, does not change it; nor do new tools and rules.
+ */
 export const PROTOCOL_VERSION = 1;
 /** The request the centre sends a plug to have one operation done on the plug's machine. */
 export const MACHINE_METHOD = "harness/machine";
@@ -69,6 +72,11 @@ const OPS = {
     (o, a) => o.commitMessages(a.cwd, a.from, a.to, a.opts),
   ),
   trackedFiles: op(cwd, z.array(text), (o, a) => o.trackedFiles(a.cwd)),
+  worktreeProgress: op(
+    { ...cwd, main: text },
+    z.object({ commits: z.number(), files: z.number(), changedMsAgo: z.number().nullable() }),
+    (o, a) => o.worktreeProgress(a.cwd, a.main),
+  ),
   exec: op(
     { command: text, ...cwd, shell: text.nullable(), timeoutSec: z.number().positive() },
     z.object({
@@ -211,6 +219,7 @@ export function createRemoteMachine(o: {
       addedLines: (cwd, from, to) => call("addedLines", { cwd, from, to }),
       commitMessages: (cwd, from, to, opts) => call("commitMessages", { cwd, from, to, opts }),
       trackedFiles: (cwd) => call("trackedFiles", { cwd }),
+      worktreeProgress: (cwd, main) => call("worktreeProgress", { cwd, main }),
       exec,
       skillTrees: () => call("skillTrees", {}),
       writeSkill: (source, skill, files, treeSha) => call("writeSkill", { source, skill, files, treeSha }),

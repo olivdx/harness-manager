@@ -21,7 +21,7 @@ export interface StartedServer {
   url: string;
   app: FastifyInstance;
   /**
-   * Stops, in order: the MCP handler (abandons the harness sessions its MCP sessions own), Fastify,
+   * Stops, in order: the reading of task progress, the MCP handler (abandons the harness sessions its MCP sessions own), Fastify,
    * `harness.shutdown()`, then `abandonForPid(process.pid)`. Idempotent. Prisma stays connected.
    */
   close(): Promise<void>;
@@ -88,12 +88,15 @@ export async function startServer(opts: StartOptions): Promise<StartedServer> {
     throw e;
   }
 
+  harness.progress.start();
+
   const address = app.server.address();
   const boundPort = typeof address === "object" && address !== null ? address.port : port;
   const url = `http://${host.includes(":") ? `[${host}]` : host}:${boundPort}`;
 
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      harness.progress.stop();
       await mcp.close().catch(report("closing MCP sessions"));
       await app.close().catch(report("closing the HTTP server"));
       await harness.shutdown().catch(report("shutdown of runs"));

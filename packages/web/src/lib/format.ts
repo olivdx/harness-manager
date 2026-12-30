@@ -1,6 +1,6 @@
 // Small display formatters shared by the dashboard pages.
 
-import type { DiffStat, IsoDate } from "./api";
+import type { DiffStat, IsoDate, TaskProgress } from "./api";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -35,6 +35,16 @@ export function duration(ms: number | null): string {
 export function diffText(stat: DiffStat | null): string {
   if (!stat) return "—";
   return `+${stat.insertions} \u2212${stat.deletions}`;
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** "3 commits · 12 files · changed 40s ago", or "No changes yet". */
+export function progressText(p: TaskProgress, now?: Date | number): string {
+  if (p.commits === 0 && p.files === 0) return "No changes yet";
+  const parts = [count(p.commits, "commit"), count(p.files, "file")];
+  if (p.changedAt) parts.push(`changed ${relativeTime(p.changedAt, now)}`);
+  return parts.join(" · ");
 }
 
 /** The first 7 characters of a commit SHA. */

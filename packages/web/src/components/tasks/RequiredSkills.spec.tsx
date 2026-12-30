@@ -16,6 +16,7 @@ const row = (requiredSkills: string[]): FeatureRow => ({
   machineName: null,
   claimBranch: null,
   pauseNote: null,
+  progress: null,
   blockedReason: null,
   stale: false,
   regressed: false,

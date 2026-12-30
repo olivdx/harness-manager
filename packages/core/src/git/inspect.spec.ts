@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import {
   mergeBase,
   normalizePath,
   trackedFiles,
+  worktreeProgress,
 } from "./inspect.js";
 
 const isWin = process.platform === "win32";
@@ -226,5 +227,91 @@ describe("diff helpers", () => {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(path.join(f.dir, "new.txt"), "x");
     expect(await isDirty(f.dir)).toBe(true);
+  });
+});
+
+describe("worktreeProgress", () => {
+  const MINUTE = 60_000;
+  const write = (dir: string, file: string, text = "x\n") => writeFileSync(path.join(dir, file), text);
+  /** Makes the file look last changed `ms` ago. */
+  const age = (dir: string, file: string, ms: number) => {
+    const at = new Date(Date.now() - ms);
+    utimesSync(path.join(dir, file), at, at);
+  };
+  /** A commit in `wt` made `ms` ago. */
+  async function commitIn(f: GitFixture, wt: string, file: string, ms = 0): Promise<void> {
+    write(wt, file);
+    await f.git(["add", "-A"], wt);
+    const at = new Date(Date.now() - ms).toISOString();
+    execFileSync("git", ["commit", "-q", "-m", file], { cwd: wt, env: { ...process.env, GIT_COMMITTER_DATE: at } });
+  }
+
+  it("is empty for a new branch", async () => {
+    const f = await repo();
+    const wt = await f.worktree("feat/new");
+    expect(await worktreeProgress(wt, "main")).toEqual({ commits: 0, files: 0, changedMsAgo: null });
+  });
+
+  it("counts committed, edited, new and deleted files once each, not ignored ones", async () => {
+    const f = await repo();
+    await f.commit({ ".gitignore": "out/\n", "gone.txt": "x\n", "edit.txt": "x\n" }, "base");
+    const wt = await f.worktree("feat/files");
+    await commitIn(f, wt, "done.txt");
+    write(wt, "done.txt", "again\n");
+    write(wt, "edit.txt", "changed\n");
+    write(wt, "mới có dấu.txt");
+    rmSync(path.join(wt, "gone.txt"));
+    mkdirSync(path.join(wt, "out"));
+    write(wt, "out/build.js");
+    expect(await worktreeProgress(wt, "main")).toMatchObject({ commits: 1, files: 4 });
+  });
+
+  it("takes the last change from the newest uncommitted file or the last commit", async () => {
+    const f = await repo();
+    const wt = await f.worktree("feat/time");
+    await commitIn(f, wt, "a.txt", 30 * MINUTE);
+    const ago = async () => (await worktreeProgress(wt, "main")).changedMsAgo! / MINUTE;
+    expect(await ago()).toBeCloseTo(30, 0);
+    write(wt, "README.md", "edited\n");
+    age(wt, "README.md", 20 * MINUTE);
+    write(wt, "new.txt");
+    age(wt, "new.txt", 10 * MINUTE);
+    expect(await ago()).toBeCloseTo(10, 0);
+    age(wt, "new.txt", 60 * MINUTE);
+    expect(await ago()).toBeCloseTo(20, 0);
+  });
+
+  it("does not report a file dated in the future as a negative age", async () => {
+    const f = await repo();
+    const wt = await f.worktree("feat/future");
+    write(wt, "new.txt");
+    age(wt, "new.txt", -10 * MINUTE);
+    expect((await worktreeProgress(wt, "main")).changedMsAgo).toBe(0);
+  });
+
+  it("leaves out main's own work, when main moves on, is merged in, and after a rebase", async () => {
+    const f = await repo();
+    const wt = await f.worktree("feat/main-moves");
+    await commitIn(f, wt, "mine.txt");
+    await f.commit({ "theirs.txt": "x\n" }, "main moves on");
+    expect(await worktreeProgress(wt, "main")).toMatchObject({ commits: 1, files: 1 });
+    const before = await headOf(wt);
+    await f.git(["merge", "-q", "--no-edit", "main"], wt);
+    expect(await worktreeProgress(wt, "main")).toMatchObject({ commits: 2, files: 1 });
+    await f.git(["reset", "-q", "--hard", before], wt);
+    await f.git(["rebase", "-q", "main"], wt);
+    expect(await worktreeProgress(wt, "main")).toMatchObject({ commits: 1, files: 1 });
+  });
+
+  it("does not count a linked worktree nested in the checkout", async () => {
+    const f = await repo();
+    const wt = await f.worktree("feat/outer");
+    await f.worktree("feat/inner", path.join(wt, "nested"));
+    expect(await worktreeProgress(wt, "main")).toEqual({ commits: 0, files: 0, changedMsAgo: null });
+  });
+
+  it("fails when main does not exist", async () => {
+    const f = await repo();
+    await expect(worktreeProgress(f.dir, "nope")).rejects.toThrow("nope");
   });
 });

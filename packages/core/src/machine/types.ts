@@ -1,4 +1,4 @@
-import type { WorktreeInfo } from "../git/inspect.js";
+import type { WorktreeInfo, WorktreeProgress } from "../git/inspect.js";
 import type { ExecResult } from "../runner/exec.js";
 
 export interface ExecRequest {
@@ -35,6 +35,8 @@ export interface MachineOps {
     opts?: { exclude?: string[]; noMerges?: boolean },
   ): Promise<Array<{ sha: string; message: string }>>;
   trackedFiles(cwd: string): Promise<string[]>;
+  /** What the worktree at `cwd` adds to `main`. A plug from before this operation refuses it. */
+  worktreeProgress(cwd: string, main: string): Promise<WorktreeProgress>;
   /** Rejects when the command cannot start; a non-zero exit, a timeout and an abort resolve. */
   exec(req: ExecRequest, signal?: AbortSignal): Promise<ExecResult>;
   /** Mirrored skills: "<source>:<skill>" -> tree SHA. */
